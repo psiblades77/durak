@@ -1,0 +1,5 @@
+node_modules/
+# сохранённые комнаты (src/persist.js)
+data/
+*.log
+.DS_Store

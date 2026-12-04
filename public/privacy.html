@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Политика конфиденциальности — Игры для двоих</title>
+<meta name="description" content="Какие данные использует сайт «Игры для двоих» и как работает реклама Google.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<script>
+(function () {
+  var t = 'auto', l = '';
+  try {
+    var p = JSON.parse(localStorage.getItem('twop_prefs') || '{}') || {};
+    t = p.theme || 'auto';
+    l = p.lang || '';
+  } catch (e) {}
+  if (t !== 'light' && t !== 'dark') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  if (l !== 'ru' && l !== 'en') l = /^ru|^uk|^be|^kk/i.test(navigator.language || '') ? 'ru' : 'en';
+  document.documentElement.setAttribute('data-theme', t);
+  document.documentElement.setAttribute('data-lang', l);
+  document.documentElement.lang = l;
+  if (l === 'en') document.title = 'Privacy policy — Two Player Games';
+})();
+</script>
+<style>
+  :root { --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  [data-theme="dark"] { color-scheme: dark; --bg: #0a0b12; --fg: #f3f4f9; --fg-2: rgba(243, 244, 249, .66); --glass: rgba(255, 255, 255, .06); --edge: rgba(255, 255, 255, .1); --spec: rgba(255, 255, 255, .24); --acc: #8f98ff; --a1: rgba(98, 108, 255, .4); --a2: rgba(214, 92, 220, .22); --a3: rgba(38, 200, 175, .18); --shadow: 0 16px 40px -20px rgba(0, 0, 0, .85); }
+  [data-theme="light"] { color-scheme: light; --bg: #eceff8; --fg: #11131b; --fg-2: rgba(17, 19, 27, .66); --glass: rgba(255, 255, 255, .45); --edge: rgba(255, 255, 255, .75); --spec: rgba(255, 255, 255, .96); --acc: #5a60ef; --a1: rgba(118, 132, 255, .46); --a2: rgba(255, 130, 190, .36); --a3: rgba(60, 214, 186, .32); --shadow: 0 14px 34px -18px rgba(40, 48, 110, .38); }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); -webkit-text-size-adjust: 100%; }
+  body { margin: 0; min-height: 100vh; font: 16px/1.6 var(--font); color: var(--fg); background: var(--bg); -webkit-font-smoothing: antialiased;
+    background-image: radial-gradient(60vmax 60vmax at 15% 0%, var(--a1), rgba(0, 0, 0, 0) 70%), radial-gradient(50vmax 50vmax at 95% 40%, var(--a2), rgba(0, 0, 0, 0) 70%), radial-gradient(60vmax 60vmax at 40% 100%, var(--a3), rgba(0, 0, 0, 0) 70%);
+    background-attachment: fixed; }
+  main { max-width: 720px; margin: 0 auto; padding: calc(24px + env(safe-area-inset-top, 0px)) 16px calc(40px + env(safe-area-inset-bottom, 0px)); }
+  .back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 18px; padding: 8px 16px; border-radius: 999px; color: var(--fg); text-decoration: none; font-weight: 600; font-size: 15px; }
+  .glass { background: linear-gradient(180deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, 0) 50%), var(--glass); border: 1px solid var(--edge); box-shadow: inset 0 1px 0 var(--spec), var(--shadow); -webkit-backdrop-filter: blur(22px) saturate(185%); backdrop-filter: blur(22px) saturate(185%); }
+  article { padding: 22px 22px 8px; border-radius: 26px; }
+  h1 { margin: 0 0 4px; font-size: 30px; line-height: 1.15; letter-spacing: -.02em; }
+  h2 { margin: 26px 0 6px; font-size: 19px; letter-spacing: -.01em; }
+  p, li { color: var(--fg-2); }
+  p { margin: 0 0 12px; }
+  ul { margin: 0 0 12px; padding-left: 20px; }
+  li { margin-bottom: 6px; }
+  a { color: var(--acc); }
+  .date { font-size: 14px; }
+  article + article { margin-top: 16px; }
+  [data-lang="ru"] [lang="en"], [data-lang="en"] [lang="ru"] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <a class="back glass" href="/"><span aria-hidden="true">←</span> <span lang="ru">К играм</span><span lang="en">Back to games</span></a>
+
+  <article class="glass" lang="ru">
+    <h1>Политика конфиденциальности</h1>
+    <p class="date">Обновлено 5 декабря 2026 года</p>
+    <p>«Игры для двоих» работают без регистрации. Здесь описано, какие данные использует сайт и зачем.</p>
+
+    <h2>Что хранится на вашем устройстве</h2>
+    <p>В хранилище браузера (localStorage) лежат: имя, которое вы ввели; случайный идентификатор игрока, чтобы вернуть вас в комнату после обрыва связи; код последней комнаты; настройки темы, языка, звука и вибрации. Сам сайт не ставит файлы cookie. Эти данные можно удалить в настройках браузера.</p>
+
+    <h2>Что получает сервер</h2>
+    <p>Во время игры сервер получает ваше имя, идентификатор игрока, ходы, сообщения чата и рисунки из игры «Портреты». Они нужны, чтобы показывать их другим участникам комнаты. Комната вместе с чатом удаляется через 10 минут после того, как все из неё вышли, или после 3 часов бездействия. Сервер не записывает IP-адреса; хостинг-провайдер может вести технические журналы подключений.</p>
+
+    <h2>Реклама Google</h2>
+    <p>На сайте может показываться реклама Google AdSense.</p>
+    <ul>
+      <li>Сторонние поставщики, в том числе Google, используют файлы cookie, чтобы показывать рекламу на основе ваших прошлых посещений этого и других сайтов.</li>
+      <li>Рекламные файлы cookie позволяют Google и его партнёрам подбирать для вас объявления с учётом посещений этого и других сайтов в интернете.</li>
+      <li>Отказаться от персонализированной рекламы можно в <a href="https://adssettings.google.com/" rel="noopener">настройках рекламы Google</a> или на сайте <a href="https://www.aboutads.info/" rel="noopener">www.aboutads.info</a>.</li>
+    </ul>
+    <p>Подробнее о том, как Google использует данные: <a href="https://policies.google.com/technologies/ads" rel="noopener">policies.google.com/technologies/ads</a>. В приложении для iOS реклама AdSense не показывается.</p>
+
+    <h2>Изменения</h2>
+    <p>Если политика изменится, обновится дата в начале страницы.</p>
+    <!-- Добавьте контакт для вопросов о данных, например: <h2>Связь</h2><p>Пишите на …</p> -->
+  </article>
+
+  <article class="glass" lang="en">
+    <h1>Privacy policy</h1>
+    <p class="date">Updated December 5, 2026</p>
+    <p>Two Player Games works without an account. This page explains what data the site uses and why.</p>
+
+    <h2>Stored on your device</h2>
+    <p>The browser’s local storage keeps the name you entered, a random player ID used to bring you back to your room after a disconnect, the code of your last room, and your theme, language, sound and haptics settings. The site itself sets no cookies. You can clear this data in your browser settings.</p>
+
+    <h2>What the server receives</h2>
+    <p>During a game the server receives your name, player ID, moves, chat messages and drawings from Portraits, so that other players in the room can see them. A room and its chat are deleted 10 minutes after everyone leaves, or after 3 hours of inactivity. The server does not record IP addresses; the hosting provider may keep technical connection logs.</p>
+
+    <h2>Google advertising</h2>
+    <p>This site may show Google AdSense ads.</p>
+    <ul>
+      <li>Third-party vendors, including Google, use cookies to serve ads based on your prior visits to this website or other websites.</li>
+      <li>Google’s use of advertising cookies enables it and its partners to serve ads to you based on your visit to this site and/or other sites on the Internet.</li>
+      <li>You may opt out of personalized advertising by visiting <a href="https://adssettings.google.com/" rel="noopener">Google Ads Settings</a> or <a href="https://www.aboutads.info/" rel="noopener">www.aboutads.info</a>.</li>
+    </ul>
+    <p>Learn how Google uses data: <a href="https://policies.google.com/technologies/ads" rel="noopener">policies.google.com/technologies/ads</a>. The iOS app does not show AdSense ads.</p>
+
+    <h2>Changes</h2>
+    <p>If this policy changes, the date at the top will be updated.</p>
+  </article>
+</main>
+</body>
+</html>

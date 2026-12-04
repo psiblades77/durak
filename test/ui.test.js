@@ -1,0 +1,452 @@
+'use strict';
+// Браузерные тесты интерфейса: настоящий сервер + headless Chrome/Edge через puppeteer-core.
+// npm run test:ui   (нужен puppeteer-core: npm i -D puppeteer-core)
+// Переменные: BROWSER — путь к chrome/msedge; SIZES="390x844,1280x800"; THEMES="dark,light"; SHOTS — папка для скриншотов
+const { spawn } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+const { check, done, sleep } = require('./lib');
+
+let puppeteer;
+try { puppeteer = require('puppeteer-core'); } catch (_) {
+  console.log('puppeteer-core не установлен — пропускаю UI-тесты (npm i -D puppeteer-core)');
+  process.exit(0);
+}
+
+const ROOT = path.join(__dirname, '..');
+const PORT = 3900 + ((Math.random() * 500) | 0);
+const BASE = 'http://127.0.0.1:' + PORT + '/';
+const SHOTS = process.env.SHOTS || '';
+const SIZES = (process.env.SIZES || '320x568,390x844,768x1024,1280x800,844x390').split(',').map(s => s.split('x').map(Number));
+const THEMES = (process.env.THEMES || 'dark,light').split(',');
+const FULL = '390x844'; // на этом размере — полный сценарий, на остальных — проверка вёрстки
+
+function findBrowser() {
+  const c = [process.env.BROWSER,
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Google/Chrome/Application/chrome.exe', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+  return c.filter(Boolean).find(p => fs.existsSync(p));
+}
+
+let srv;
+function startServer() {
+  return new Promise((resolve, reject) => {
+    srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: Object.assign({}, process.env, { PORT, PERSIST: '0' }), stdio: ['ignore', 'pipe', 'pipe'] });
+    let log = '';
+    srv.stdout.on('data', d => { log += d; if (/localhost/.test(log)) resolve(); });
+    srv.stderr.on('data', d => process.stderr.write(d));
+    srv.on('exit', c => { if (!/localhost/.test(log)) reject(new Error('server exited ' + c)); });
+  });
+}
+
+async function openPage(browser, w, h, theme, errors, tag) {
+  const ctx = browser.createBrowserContext ? await browser.createBrowserContext() : await browser.createIncognitoBrowserContext();
+  const page = await ctx.newPage();
+  await page.setViewport({ width: w, height: h, deviceScaleFactor: 2, isMobile: w < 900, hasTouch: w < 900 });
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
+  page.on('pageerror', e => errors.push(tag + ' pageerror: ' + e.message));
+  page.on('console', m => { if (m.type() === 'error' && !/ERR_|adsbygoogle|favicon/.test(m.text())) errors.push(tag + ' console: ' + m.text()); });
+  page.on('dialog', d => { errors.push(tag + ' native dialog: ' + d.message()); d.accept(); });
+  await page.setRequestInterception(true);
+  page.on('request', r => (/googlesyndication|doubleclick|google/.test(r.url()) ? r.abort() : r.continue()));
+  await page.goto(BASE, { waitUntil: 'load' });
+  await page.waitForFunction(() => typeof isOpen === 'function' && isOpen(), { timeout: 8000 });
+  page.ctx = ctx;
+  return page;
+}
+
+const H = {
+  rect: (page, sel) => page.$eval(sel, el => { const r = el.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), w: Math.round(r.width), h: Math.round(r.height) }; }),
+  visible: (page, sel) => page.$eval(sel, el => !el.hidden && el.getBoundingClientRect().height > 0).catch(() => false),
+  overflowX: page => page.evaluate(() => {
+    const vw = innerWidth;
+    const bad = [];
+    document.querySelectorAll('#room:not([hidden]) *, #lobby:not([hidden]) *, .sheet:not([hidden]), .sheet:not([hidden]) *').forEach(el => {
+      const r = el.getBoundingClientRect();
+      if (!r.width || el.closest('.hand') || el.closest('[hidden]')) return;
+      if (r.right > vw + 1 || r.left < -1) bad.push((el.id ? '#' + el.id : el.className && el.className.baseVal === undefined ? '.' + String(el.className).split(' ')[0] : el.tagName) + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
+    });
+    return bad.slice(0, 6);
+  }),
+  // Можно ли нажать элемент: центр элемента не перекрыт другим слоем
+  hittable: (page, sel) => page.$eval(sel, el => {
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
+    const top = document.elementFromPoint(x, y);
+    return !!top && (top === el || el.contains(top));
+  }).catch(() => false),
+  state: page => page.evaluate(() => S && { kind: S.kind, me: S.me, spec: S.spec, code: S.code, winner: S.g ? S.g.winner : null, turn: S.g ? S.g.turn : null }),
+  waitState: (page, fn, arg, ms) => page.waitForFunction(fn, { timeout: ms || 6000 }, arg),
+  // Настоящий клик; если элемент перерисовали между поиском и кликом — ищем заново
+  tap: async (page, sel) => {
+    for (let i = 0; i < 4; i++) {
+      try {
+        const el = await page.$(sel);
+        if (!el) return false;
+        await el.click();
+        return true;
+      } catch (e) {
+        if (!/detached|not clickable|not an Element/i.test(String(e))) throw e;
+        await sleep(120);
+      }
+    }
+    return false;
+  }
+};
+
+async function shot(page, name) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: path.join(SHOTS, name + '.png') });
+}
+
+// Открыть игру в комнате с ботом в обход выбора (для проверки вёрстки)
+async function botGame(page, k, opts) {
+  await page.evaluate((k, opts) => { send({ t: 'pick', k, opts, lang }); }, k, opts || null);
+  await H.waitState(page, k => S && S.kind === k && S.g, k);
+  await sleep(500);
+}
+
+async function layoutChecks(page, tag, w, h) {
+  const ov = await H.overflowX(page);
+  check(`${tag}: ничего не вылезает за край`, !ov.length, ov);
+  const bar = await H.rect(page, '#bar').catch(() => null);
+  if (bar) check(`${tag}: панель в экране`, bar.top >= 0 && bar.right <= w + 1, bar);
+}
+
+async function fullScenario(browser, theme, errors) {
+  const [w, h] = [390, 844];
+  const T = `${w}x${h} ${theme}`;
+  const page = await openPage(browser, w, h, theme, errors, T);
+
+  // Лобби
+  check(`${T}: тема применена`, (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === theme);
+  check(`${T}: подключено`, (await page.$eval('#connDot', el => el.className)).includes('on'));
+  check(`${T}: иконки отрисованы`, (await page.$$eval('[data-icon]', els => els.filter(e => !e.querySelector('svg')).length)) === 0);
+  check(`${T}: пустой рекламный блок скрыт`, !(await H.visible(page, '#adLobby')));
+  await page.type('#guest', 'Аня');
+  check(`${T}: аватар по имени`, (await page.$eval('#avatar', el => el.textContent)) === 'А');
+  await layoutChecks(page, T + ' лобби', w, h);
+  await shot(page, `${theme}-${w}-01-lobby`);
+
+  // Настройки
+  await page.click('[data-ui="settings"]');
+  await sleep(450);
+  const st = await H.rect(page, '#settingsSheet');
+  check(`${T}: настройки на экране`, st.top >= 0 && st.bottom <= h, st);
+  await shot(page, `${theme}-${w}-02-settings`);
+  await page.click('.seg[data-pref="lang"] button[data-v="en"]');
+  await sleep(150);
+  check(`${T}: язык переключается`, (await page.$eval('#quickPlay b', el => el.textContent)) === 'Quick match');
+  await page.click('.seg[data-pref="lang"] button[data-v="ru"]');
+  await page.mouse.click(w / 2, 16);
+  await sleep(300);
+  check(`${T}: настройки закрываются по фону`, !(await H.visible(page, '#settingsSheet')) && !(await H.visible(page, '#scrim')));
+
+  // Поиск соперника
+  await page.click('#quickPlay');
+  await sleep(500);
+  const mm = await H.rect(page, '#mmSheet');
+  check(`${T}: поиск соперника на экране`, mm.top >= 0 && mm.bottom <= h, mm);
+  await shot(page, `${theme}-${w}-03-search`);
+  await page.click('#cancelMm');
+  await sleep(300);
+
+  // Комната с ботом → меню
+  await page.click('#soloPlay');
+  await H.waitState(page, () => S && S.isBot);
+  await sleep(500);
+  check(`${T}: меню игр`, await H.visible(page, '#menu'));
+  check(`${T}: недоступные боту игры приглушены`, (await page.$$eval('.tile.off', els => els.map(e => e.dataset.k))).join() === 'pk,pt');
+  await layoutChecks(page, T + ' меню', w, h);
+  await shot(page, `${theme}-${w}-04-menu`);
+
+  // Крестики-нолики до конца
+  await page.click('.tile[data-k="ttt"]');
+  await H.waitState(page, () => S && S.kind === 'ttt');
+  for (let i = 0; i < 12; i++) {
+    if (await page.evaluate(() => S.g.winner !== null)) break;
+    await H.tap(page, '.cell[data-m]');
+    await sleep(800);
+  }
+  await H.waitState(page, () => S.g.winner !== null);
+  await sleep(500);
+  const over = await H.rect(page, '#over');
+  check(`${T}: итог партии на экране`, over.top > 0 && over.bottom <= h, over);
+  check(`${T}: кнопка реванша нажимается`, await H.hittable(page, '#btnAgain'));
+  await shot(page, `${theme}-${w}-05-ttt-over`);
+
+  // Реванш с ботом: бот соглашается сразу
+  await page.click('#btnAgain');
+  await H.waitState(page, () => S.g && S.g.winner === null);
+  check(`${T}: реванш с ботом начинается`, true);
+
+  // Дурак: выбор варианта
+  await page.click('#moreBtn');
+  await sleep(350);
+  await shot(page, `${theme}-${w}-06-more`);
+  await page.click('[data-more="toMenu"]');
+  await sleep(300);
+  check(`${T}: «Другая игра» посреди партии спрашивает`, await H.visible(page, '#askSheet'));
+  await page.click('#askYes');
+  await H.waitState(page, () => S && !S.kind);
+  await page.click('.tile[data-k="durak"]');
+  await sleep(350);
+  check(`${T}: выбор варианта дурака`, await H.visible(page, '#askSheet'));
+  await shot(page, `${theme}-${w}-07-durak-variant`);
+  await page.click('#askBtns button:nth-child(2)'); // переводной
+  await H.waitState(page, () => S && S.kind === 'durak');
+  await sleep(900);
+  check(`${T}: переводной включён`, await page.evaluate(() => S.g.transfer === true));
+  await layoutChecks(page, T + ' дурак', w, h);
+  const hand = await H.rect(page, '.hand');
+  check(`${T}: рука внизу экрана`, hand.bottom <= h + 1 && hand.top > h / 2, hand);
+  await shot(page, `${theme}-${w}-08-durak`);
+  // ходим картой, если можем
+  // (бот может успеть отбиться и сказать «Бито» — стол очистится, поэтому проверяем, что карта ушла из руки)
+  const played = await page.$eval('.hand .card.ok', el => el.getAttribute('data-card')).catch(() => null);
+  if (played && await H.tap(page, `.hand .card[data-card="${played}"]`)) {
+    await sleep(300);
+    if (await H.visible(page, '#askSheet')) await H.tap(page, '#askBtns button'); // перевести или отбиться
+    const ok = await H.waitState(page, rs => { const p = rs.split('-').map(Number); return !S.g.hand.some(c => c.r === p[0] && c.s === p[1]); }, played).then(() => true, () => false);
+    check(`${T}: карта сыграна`, ok, played);
+    await sleep(300);
+    await shot(page, `${theme}-${w}-09-durak-move`);
+  }
+  // Большая рука: первая карта доступна прокруткой
+  await page.evaluate(() => {
+    const hand = [];
+    for (let s = 0; s < 4; s++) for (let r = 6; r <= 11; r++) hand.push({ r, s });
+    S = Object.assign({}, S, { g: Object.assign({}, S.g, { hand }) });
+    render();
+  });
+  await sleep(600);
+  const hi = await page.evaluate(() => {
+    const h = document.querySelector('.hand');
+    h.scrollLeft = 0;
+    const f = h.firstElementChild.getBoundingClientRect(), hr = h.getBoundingClientRect();
+    return { firstLeft: Math.round(f.left), handLeft: Math.round(hr.left) };
+  });
+  check(`${T}: 24 карты — первая не обрезана`, hi.firstLeft >= hi.handLeft, hi);
+  await shot(page, `${theme}-${w}-10-durak-bighand`);
+
+  // Шахматы
+  await page.evaluate(() => send({ t: 'menu' }));
+  await H.waitState(page, () => S && !S.kind);
+  await page.click('.tile[data-k="chess"]');
+  await H.waitState(page, () => S && S.kind === 'chess');
+  await sleep(400);
+  const board = await H.rect(page, '.chess-board');
+  check(`${T}: доска квадратная и в экране`, Math.abs(board.w - board.h) <= 2 && board.right <= w && board.bottom <= h, board);
+  check(`${T}: глиф пешки текстовый (FE0E)`, (await page.$eval('.sq[data-sq="52"] .pc', el => el.textContent)).endsWith('\uFE0E'));
+  await page.click('.sq[data-sq="52"]');
+  await sleep(200);
+  check(`${T}: подсветка ходов`, (await page.$$('.sq.mv')).length === 2);
+  await shot(page, `${theme}-${w}-11-chess-select`);
+  await page.click('.sq[data-sq="36"]');
+  await H.waitState(page, () => S.g.turn === 0 && S.g.ply >= 2);
+  await sleep(300);
+  check(`${T}: бот ответил в шахматах`, true);
+  await shot(page, `${theme}-${w}-12-chess`);
+  // Диалог превращения (подменяем позицию на клиенте — проверяем только интерфейс)
+  await page.evaluate(() => {
+    const b = new Array(64).fill(null);
+    b[8] = { t: 'p', c: 0 }; b[60] = { t: 'k', c: 0 }; b[4 + 0] = null; b[7] = { t: 'k', c: 1 };
+    S = Object.assign({}, S, { g: Object.assign({}, S.g, { b, turn: 0, legalMoves: [{ from: 8, to: 0 }], last: null, inCheck: false }) });
+    chessSelected = null; render();
+  });
+  await page.click('.sq[data-sq="8"]');
+  await sleep(150);
+  await page.click('.sq[data-sq="0"]');
+  await sleep(400);
+  check(`${T}: выбор фигуры при превращении`, (await page.$$('#askBtns.promo button')).length === 4);
+  await shot(page, `${theme}-${w}-13-promo`);
+  await page.mouse.click(w / 2, 16);
+  await sleep(200);
+  check(`${T}: превращение можно отменить`, !(await H.visible(page, '#askSheet')));
+  // Сдача
+  await page.evaluate(() => send({ t: 'menu' }));
+  await H.waitState(page, () => S && !S.kind);
+  await page.click('.tile[data-k="chess"]');
+  await H.waitState(page, () => S && S.kind === 'chess' && S.g.winner === null);
+  await sleep(300);
+  await page.click('[data-ui="resign"]');
+  await sleep(300);
+  await page.click('#askYes');
+  await H.waitState(page, () => S.g.winner === 1);
+  await sleep(400);
+  check(`${T}: сдача — поражение`, (await page.$eval('#res', el => el.textContent)).length > 0 && (await page.$eval('#resIcon', el => el.className)).includes('lose'));
+  await shot(page, `${theme}-${w}-14-resign`);
+
+  // Остальные игры — вёрстка
+  for (const k of ['c4', 'memo', 'wd', 'rps']) {
+    await page.evaluate(() => send({ t: 'menu' }));
+    await H.waitState(page, () => S && !S.kind);
+    await botGame(page, k);
+    await layoutChecks(page, `${T} ${k}`, w, h);
+    await shot(page, `${theme}-${w}-15-${k}`);
+  }
+  // Мемори: открываем две карты
+  await page.evaluate(() => send({ t: 'menu' }));
+  await H.waitState(page, () => S && !S.kind);
+  await botGame(page, 'memo');
+  for (let n = 0; n < 2; n++) { // после каждого клика список перерисовывается — ищем заново
+    await H.tap(page, '.memo-card.closed[data-m]');
+    await sleep(300);
+  }
+  check(`${T}: мемори открывает карты`, (await page.$$('.memo-card.open, .memo-card.found')).length >= 2);
+  await shot(page, `${theme}-${w}-16-memo-open`);
+
+  // Чат
+  await page.click('#chatBtn');
+  await sleep(300);
+  await page.type('#chIn', 'привет');
+  await page.keyboard.press('Enter');
+  await sleep(400);
+  check(`${T}: сообщение в чате`, (await page.$$eval('#cList .cm', els => els.length)) === 1);
+  const dr = await H.rect(page, '#drawer');
+  check(`${T}: чат в экране`, dr.top >= 0 && dr.bottom <= h && dr.right <= w, dr);
+  await shot(page, `${theme}-${w}-17-chat`);
+  await page.click('[data-ui="cclose"]');
+
+  // Выход
+  await page.click('#leaveBtn');
+  await sleep(300);
+  if (await H.visible(page, '#askSheet')) await page.click('#askYes');
+  await sleep(500);
+  check(`${T}: выход в лобби`, await H.visible(page, '#lobby'));
+  check(`${T}: ссылка очищена`, await page.evaluate(() => !location.search));
+
+  // Комната с другом + зритель
+  await page.click('#create');
+  await H.waitState(page, () => S && S.code && !S.isBot);
+  await sleep(300);
+  check(`${T}: экран ожидания`, await H.visible(page, '#wait'));
+  await layoutChecks(page, T + ' ожидание', w, h);
+  await shot(page, `${theme}-${w}-18-wait`);
+  const roomCode = await page.evaluate(() => S.code);
+
+  // Запасной вариант «Пригласить» без navigator.share и буфера обмена
+  await page.evaluate(() => {
+    try { Object.defineProperty(navigator, 'share', { value: undefined, configurable: true }); } catch (_) {}
+    try { Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }); } catch (_) {}
+    document.execCommand = () => false;
+  });
+  await page.click('#share');
+  await sleep(350);
+  const sh = await page.evaluate(() => ({ vis: !document.getElementById('askSheet').hidden, val: document.getElementById('askInput').value }));
+  check(`${T}: ссылка показана, если поделиться нечем`, sh.vis && /\?room=[A-Z]{4}$/.test(sh.val), sh);
+  await page.click('#askYes');
+  await sleep(200);
+
+  const p2 = await openPage(browser, w, h, theme, errors, T + ' guest');
+  await p2.type('#guest', 'Боря');
+  await p2.type('#codeIn', roomCode);
+  await p2.click('#join');
+  await H.waitState(p2, () => S && S.me === 1);
+  await H.waitState(page, () => S && S.peers[1]);
+  await sleep(300);
+  check(`${T}: у хоста кнопка «Начать»`, await H.visible(page, '#startRoomBtn'));
+  check(`${T}: у гостя подсказка`, await H.visible(p2, '#guestWaitHint'));
+  await page.click('#startRoomBtn');
+  await H.waitState(p2, () => S && S.inMenu);
+  await H.waitState(page, () => S && S.inMenu && !document.getElementById('menu').hidden);
+  await H.tap(page, '.tile[data-k="ttt"]');
+  await H.waitState(p2, () => S && S.kind === 'ttt');
+
+  const p3 = await openPage(browser, w, h, theme, errors, T + ' spec');
+  await p3.goto(BASE + '?room=' + roomCode, { waitUntil: 'load' });
+  await H.waitState(p3, () => S && S.spec, null, 8000);
+  await sleep(400);
+  check(`${T}: зритель видит партию`, await p3.evaluate(() => S.kind === 'ttt' && !!document.querySelector('.spec-pill')));
+  check(`${T}: зрителю не дают ходить`, (await p3.$$('.cell[data-m]')).length === 0);
+  await shot(p3, `${theme}-${w}-19-spectator`);
+  check(`${T}: игроки видят зрителя`, (await page.$eval('#oppn', el => el.textContent)).includes('зр'));
+
+  // Играем до конца: хост и гость по очереди
+  for (let i = 0; i < 12; i++) {
+    const s1 = await H.state(page);
+    if (s1.winner !== null) break;
+    const who = s1.turn === s1.me ? page : p2;
+    await H.tap(who, '.cell[data-m]');
+    await sleep(350);
+  }
+  await H.waitState(page, () => S.g.winner !== null);
+  await H.waitState(p3, () => S.g.winner !== null);
+  await sleep(300);
+  // Реванш по согласию
+  await page.click('#btnAgain');
+  await H.waitState(p2, () => S.rematch && S.rematch.length === 1);
+  await sleep(200);
+  check(`${T}: сопернику показано предложение реванша`, await H.visible(p2, '#rematchNote'));
+  check(`${T}: хост ждёт`, await page.$eval('#btnAgain', el => el.disabled));
+  await shot(p2, `${theme}-${w}-20-rematch-offer`);
+  await p2.click('#btnAgain');
+  await H.waitState(page, () => S.g && S.g.winner === null);
+  check(`${T}: реванш начался`, true);
+
+  for (const p of [p2, p3, page]) await p.ctx.close();
+}
+
+async function sweep(browser, w, h, theme, errors) {
+  const T = `${w}x${h} ${theme}`;
+  const page = await openPage(browser, w, h, theme, errors, T);
+  await layoutChecks(page, T + ' лобби', w, h);
+  check(`${T}: главные кнопки видны`, (await H.hittable(page, '#quickPlay')) || h < 500);
+  await shot(page, `${theme}-${w}x${h}-lobby`);
+  await page.click('#soloPlay');
+  await H.waitState(page, () => S && S.isBot);
+  await sleep(350);
+  await layoutChecks(page, T + ' меню', w, h);
+  await shot(page, `${theme}-${w}x${h}-menu`);
+  for (const [k, opts] of [['durak', { transfer: true }], ['chess'], ['ttt'], ['c4'], ['memo'], ['wd'], ['rps']]) {
+    if (k !== 'durak') { await page.evaluate(() => send({ t: 'menu' })); await H.waitState(page, () => S && !S.kind); }
+    await botGame(page, k, opts);
+    await layoutChecks(page, `${T} ${k}`, w, h);
+    if (k === 'durak') {
+      const hand = await H.rect(page, '.hand');
+      check(`${T}: рука дурака в экране`, hand.bottom <= h + 1, hand);
+      const tbl = await H.rect(page, '.table');
+      check(`${T}: стол не налезает на руку`, tbl.bottom <= hand.top + 20, { tbl, hand });
+    }
+    if (k === 'chess') {
+      const b = await H.rect(page, '.chess-board');
+      check(`${T}: доска в экране`, b.bottom <= h + 1 && b.right <= w + 1 && b.w >= 200, b);
+      const ga = await H.rect(page, '.game-actions');
+      check(`${T}: кнопки «Ничья/Сдаться» в экране`, ga.bottom <= h + 1 && ga.right <= w + 1, ga);
+    }
+    await shot(page, `${theme}-${w}x${h}-${k}`);
+  }
+  // Итог партии не закрывает игру целиком и помещается
+  await page.click('#moreBtn'); await sleep(300);
+  await page.click('[data-more="resign"]'); await sleep(300);
+  await page.click('#askYes');
+  await H.waitState(page, () => S.g.winner !== null);
+  await sleep(450);
+  const ov = await H.rect(page, '#over');
+  check(`${T}: итог в экране`, ov.top >= 0 && ov.bottom <= h + 1, ov);
+  await shot(page, `${theme}-${w}x${h}-over`);
+  await page.ctx.close();
+}
+
+(async () => {
+  const exe = findBrowser();
+  if (!exe) { console.log('Не найден Chrome/Edge — укажите BROWSER=путь'); process.exit(0); }
+  await startServer();
+  const browser = await puppeteer.launch({ executablePath: exe, headless: true, args: ['--no-first-run', '--no-default-browser-check', '--disable-extensions', '--autoplay-policy=no-user-gesture-required'] });
+  const errors = [];
+  try {
+    for (const theme of THEMES) {
+      if (SIZES.some(s => s.join('x') === FULL)) await fullScenario(browser, theme, errors);
+      for (const [w, h] of SIZES) if (`${w}x${h}` !== FULL) await sweep(browser, w, h, theme, errors);
+    }
+  } catch (e) {
+    check('сценарий не упал', false, String(e && e.stack || e).split('\n').filter(l => !/node_modules/.test(l)).slice(0, 4).join(' | '));
+  }
+  check('нет ошибок JS и системных диалогов', !errors.length, errors.slice(0, 8));
+  await browser.close();
+  srv.kill();
+  done();
+})();

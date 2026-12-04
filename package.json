@@ -5,6 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "test": "node test/run.js",
+    "test:ui": "node test/ui.test.js",
     "build": "echo 'Build ready'",
     "sync": "cap sync ios",
     "copy": "cap copy ios",
