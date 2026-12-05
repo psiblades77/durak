@@ -1,7 +1,9 @@
 'use strict';
 // Комнаты: места игроков, переподключение, зрители, реванш, бот, быстрая игра.
+const crypto = require('crypto');
 const { GAMES, KINDS, BOT_KINDS } = require('./games');
-const { clean, txt, randId, activeSeats } = require('./util');
+const { clean, txt, randId, activeSeats, bucket } = require('./util');
+const guard = require('./guard');
 
 const BOT_ID = 'bot_ai';
 const BOT_SEAT = 1;
@@ -9,13 +11,14 @@ const env = (k, d) => (Number(process.env[k]) > 0 ? Number(process.env[k]) : d);
 const GRACE_MENU_MS = env('GRACE_MENU_MS', 60e3);   // столько держим место отключившегося игрока вне партии
 const GRACE_GAME_MS = env('GRACE_GAME_MS', 180e3);  // …во время партии
 const GRACE_BOT_MS = env('GRACE_BOT_MS', 120e3);    // …в игре с ботом
-const MAX_ROOMS = 2500;
+const MAX_ROOMS = env('MAX_ROOMS', 2500);
 const MAX_SPECTATORS = 12;
 const LANGS = ['ru', 'en'];
 
 const rooms = new Map();
 const mmQueue = []; // ждущие быстрой игры: [{ ws, token, name, time }]
 const state = { dirty: false };
+const TOO_FAST = 'Слишком часто, подождите немного';
 
 const humans = room => room.ids.filter(id => id && id !== BOT_ID).length;
 const gameActive = room => !!room.g && room.g.winner === null;
@@ -54,20 +57,39 @@ const view = (room, seat) => ({
   g: gameView(room, seat)
 });
 
-function push(room) {
+// Разослать состояние комнаты. Получатель, у которого оно не изменилось, ничего не получает: иначе любое
+// пустое сообщение одного игрока размножалось бы на всю комнату со зрителями (усиление трафика).
+// Автору сообщения небольшое состояние приходит всегда — клиент по нему откатывает неудачный ход.
+function push(room, actor) {
   if (!room) return;
   state.dirty = true;
-  room.ws.forEach((w, seat) => sendTo(w, view(room, seat)));
-  if (room.specs.length) {
-    const s = JSON.stringify(view(room, -1));
-    room.specs.forEach(x => sendTo(x.ws, s));
+  const G = room.kind && room.g ? GAMES[room.kind] : null;
+  let gJson; // вид игры, общий для всех мест (sharedView, «Портреты» с рисунками), сериализуем один раз
+  const ser = seat => {
+    const v = view(room, seat);
+    if (!G || !G.sharedView || !v.g) return JSON.stringify(v);
+    if (gJson === undefined) gJson = JSON.stringify(v.g);
+    v.g = 0; // поле g — последнее: подставляем готовую строку вместо 0
+    return JSON.stringify(v).slice(0, -2) + gJson + '}';
+  };
+  const deliver = (w, s) => {
+    if (w.lastState === s && !(w === actor && s.length < 65536)) return;
+    w.lastState = s;
+    w.send(s);
+  };
+  room.ws.forEach((w, seat) => { if (w && w.readyState === 1) deliver(w, ser(seat)); });
+  const live = room.specs.filter(x => x.ws && x.ws.readyState === 1);
+  if (live.length) {
+    const s = ser(-1);
+    live.forEach(x => deliver(x.ws, s));
   }
 }
 
 // ---------- Жизненный цикл комнаты ----------
+// Код комнаты — криптографически случайный: по уже выданным кодам следующий не угадать
 const genCode = () => {
   let c;
-  do { c = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[(Math.random() * 24) | 0]).join(''); } while (rooms.has(c));
+  do { c = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[crypto.randomInt(24)]).join(''); } while (rooms.has(c));
   return c;
 };
 
@@ -90,7 +112,8 @@ function newRoom(extra) {
     rematch: [],
     specs: [],          // зрители: [{ id, name, ws }]
     drops: new Map(),   // id игрока → таймер освобождения места после отключения
-    botTimer: null
+    botTimer: null,
+    acts: bucket(25, 8) // ходов и действий в секунду на всю комнату: защита от флуда
   }, extra);
 }
 
@@ -152,8 +175,23 @@ function start(room, k, opts) {
 }
 
 // ---------- Ходы ----------
+// Сколько памяти занимают рисунки «Портретов» во всех комнатах (общий лимит — в party.js)
+function imageBytes() {
+  let n = 0;
+  for (const r of rooms.values()) if (r.kind === 'pt' && r.g && r.g.imgs) for (const x of r.g.imgs) if (x) n += x.length;
+  return n;
+}
+
+// Ждёт ли сервер рисунок от этого соединения: только тогда принимаются крупные сообщения
+function expectsImage(ws) {
+  const room = ws.room;
+  return !!(room && !ws.spec && ws.seat >= 0 && room.ws[ws.seat] === ws && rooms.get(room.code) === room &&
+    room.kind === 'pt' && room.g && room.g.phase === 'draw' && room.g.imgs[ws.seat] === null);
+}
+
 function ctxFor(room) {
   return {
+    imageBytes,
     // Отложенное действие игры (например, закрыть несовпавшую пару в Мемори)
     later(ms, fn) {
       const g = room.g;
@@ -185,6 +223,15 @@ function applyMove(room, seat, m) {
   return e;
 }
 
+// Нагрузка от ботов: сколько миллисекунд они считали за последнюю секунду (с затуханием).
+// Под нагрузкой (много партий с шахматным ботом разом) боты думают быстрее и мельче, а сервер не тормозит у всех
+let botMs = 0, botAt = Date.now();
+function botLoad(now) {
+  botMs *= Math.exp(-(now - botAt) / 1000);
+  botAt = now;
+  return botMs;
+}
+
 function scheduleBot(room, delay) {
   if (!room.isBot || !gameActive(room) || !GAMES[room.kind].bot) return;
   const G = GAMES[room.kind];
@@ -193,7 +240,10 @@ function scheduleBot(room, delay) {
     room.botTimer = null;
     if (rooms.get(room.code) !== room || !gameActive(room)) return;
     let m = null;
-    try { m = G.bot(room, BOT_SEAT); } catch (e) { console.error('[bot]', room.kind, e); }
+    const t0 = Date.now();
+    try { m = G.bot(room, BOT_SEAT, { fast: botLoad(t0) > 250 }); } catch (e) { console.error('[bot]', room.kind, e); }
+    botLoad(Date.now());
+    botMs += Date.now() - t0;
     if (!m) return;
     const e = applyMove(room, BOT_SEAT, m);
     push(room);
@@ -250,6 +300,7 @@ function removeSpectator(room, ws) {
 }
 
 function leaveCurrent(ws) {
+  ws.lastState = null;
   const room = ws.room;
   if (room) {
     if (ws.spec) removeSpectator(room, ws);
@@ -285,6 +336,7 @@ function probeAlive(sock, ms) {
 
 function welcome(ws, room, id) {
   room.last = Date.now();
+  ws.lastState = null; // вошедшему состояние приходит в любом случае
   sendTo(ws, { t: 'ident', token: id });
   push(room);
   sendTo(ws, { t: 'chatlog', log: room.chat });
@@ -355,14 +407,17 @@ function handleJoin(ws, m) {
   const name = clean(m.name);
 
   if (!code) {
-    if (rooms.size > MAX_ROOMS) return err(ws, 'Сервер перегружен');
+    if (rooms.size >= MAX_ROOMS) return err(ws, 'Сервер перегружен');
+    if (!guard.allowNewRoom(ws.ip)) return err(ws, TOO_FAST);
     const room = newRoom();
     rooms.set(room.code, room);
     return seatPlayer(ws, room, 0, id, name, false);
   }
 
+  // Неверные коды с одного адреса ограничены: перебором чужую комнату не найти
+  if (!guard.canTryCode(ws.ip)) return err(ws, TOO_FAST);
   const room = rooms.get(code);
-  if (!room) return err(ws, 'Комната не найдена', 'no_room');
+  if (!room) { guard.badCode(ws.ip); return err(ws, 'Комната не найдена', 'no_room'); }
   const seat = room.ids.indexOf(id);
   if (seat < 0) return joinAsNew(ws, room, id, name);
 
@@ -388,7 +443,8 @@ function handleJoin(ws, m) {
 }
 
 function createBotRoom(ws, m) {
-  if (rooms.size > MAX_ROOMS) return err(ws, 'Сервер временно перегружен');
+  if (rooms.size >= MAX_ROOMS) return err(ws, 'Сервер временно перегружен');
+  if (!guard.allowNewRoom(ws.ip)) return err(ws, TOO_FAST);
   const room = newRoom({ isBot: true, inMenu: true, lang: LANGS.includes(m.lang) ? m.lang : 'ru' });
   room.ids[BOT_SEAT] = BOT_ID;
   room.names[BOT_SEAT] = 'Бот';
@@ -397,6 +453,8 @@ function createBotRoom(ws, m) {
 }
 
 function handleMatchmaking(ws, m) {
+  if (rooms.size >= MAX_ROOMS) return err(ws, 'Сервер временно перегружен');
+  if (!guard.allowNewRoom(ws.ip)) return err(ws, TOO_FAST);
   const token = clean(m.token) || randId();
   const name = clean(m.name) || anonName(m.lang);
   leaveCurrent(ws);
@@ -428,6 +486,9 @@ function addChat(room, from, name, text, spec) {
   notify(room, { t: 'chat', m: msg });
 }
 
+// Лимит чата на соединение (в тестах правил соединения ненастоящие и без лимитов)
+const chatOk = ws => !ws.limits || ws.limits.chat();
+
 // ---------- Сообщения ----------
 function handleMessage(ws, m) {
   if (m.t === 'ping') return sendTo(ws, { t: 'pong' });
@@ -451,6 +512,7 @@ function handleMessage(ws, m) {
     const me = room.specs.find(s => s.ws === ws);
     if (!me) return err(ws, 'Комната не найдена', 'no_room');
     if (m.t === 'chat') {
+      if (!chatOk(ws)) return err(ws, TOO_FAST);
       const text = txt(m.text, 300);
       if (text) addChat(room, -1, me.name, text, true);
     } else if (m.t === 'sit') {
@@ -467,10 +529,13 @@ function handleMessage(ws, m) {
   if (LANGS.includes(m.lang)) room.lang = m.lang;
 
   if (m.t === 'chat') {
+    if (!chatOk(ws)) return err(ws, TOO_FAST);
     const text = txt(m.text, 300);
     if (text) addChat(room, seat, room.names[seat], text);
     return;
   }
+  // Действия в комнате ограничены по частоте (все игроки вместе): флуд ходами не нагружает сервер
+  if (ws.limits && guard.limited(ws.ip) && !room.acts()) return;
 
   if (m.t === 'open_menu') {
     if (players(room) >= 2) room.inMenu = true;
@@ -497,7 +562,7 @@ function handleMessage(ws, m) {
     if (e) err(ws, e);
     else scheduleBot(room, GAMES[room.kind].botReply || 450);
   }
-  push(room);
+  push(room, ws);
 }
 
 function onClose(ws) {
@@ -534,6 +599,8 @@ function snapshot() {
   for (const room of rooms.values()) {
     const o = {};
     for (const k of SAVED) o[k] = room[k];
+    // Рисунки «Портретов» (до мегабайта каждый) не сохраняем: после перезапуска такая комната — в меню игр
+    if (o.kind === 'pt') { o.kind = null; o.g = null; o.inMenu = true; o.rematch = []; }
     out.push(o);
   }
   return out;
@@ -557,6 +624,6 @@ function restore(list, maxAgeMs) {
 }
 
 module.exports = {
-  rooms, mmQueue, state, handleMessage, onClose, sweep, snapshot, restore, sendTo,
+  rooms, mmQueue, state, handleMessage, onClose, sweep, snapshot, restore, sendTo, expectsImage,
   _: { startError, newRoom, start, applyMove, BOT_ID }
 };

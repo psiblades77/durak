@@ -1,7 +1,8 @@
 'use strict';
 // Браузерные тесты интерфейса: настоящий сервер + headless Chrome/Edge через puppeteer-core.
 // npm run test:ui   (нужен puppeteer-core: npm i -D puppeteer-core)
-// Переменные: BROWSER — путь к chrome/msedge; SIZES="390x844,1280x800"; THEMES="dark,light"; SHOTS — папка для скриншотов
+// Переменные: BROWSER — путь к chrome/msedge; SIZES="390x844,1280x800"; SHOTS — папка для скриншотов;
+// THEMES="dark,light" — dark/light включаются системной темой, остальные (sakura, lavender, sketch, aqua) — настройкой
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -20,6 +21,7 @@ const SHOTS = process.env.SHOTS || '';
 const SIZES = (process.env.SIZES || '320x568,390x844,768x1024,1280x800,844x390').split(',').map(s => s.split('x').map(Number));
 const THEMES = (process.env.THEMES || 'dark,light').split(',');
 const FULL = '390x844'; // на этом размере — полный сценарий, на остальных — проверка вёрстки
+const TONE = { light: 'light', dark: 'dark', sakura: 'light', lavender: 'dark', sketch: 'light', aqua: 'dark' };
 
 function findBrowser() {
   const c = [process.env.BROWSER,
@@ -50,7 +52,11 @@ async function openPage(browser, w, h, theme, errors, tag, langs, zone) {
   }, langs || ['ru-RU', 'ru']);
   if (page.emulateTimezone) await page.emulateTimezone(zone || 'Europe/Moscow');
   await page.setViewport({ width: w, height: h, deviceScaleFactor: 2, isMobile: w < 900, hasTouch: w < 900 });
-  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: TONE[theme] || 'dark' }]);
+  // Темы-сцены выбираются только в настройках: кладём выбор в хранилище до загрузки страницы
+  if (theme !== 'dark' && theme !== 'light') {
+    await page.evaluateOnNewDocument(t => { try { localStorage.setItem('twop_prefs', JSON.stringify({ v: 2, theme: t })); } catch (_) {} }, theme);
+  }
   page.on('pageerror', e => errors.push(tag + ' pageerror: ' + e.message));
   page.on('console', m => { if (m.type() === 'error' && !/ERR_|adsbygoogle|favicon/.test(m.text())) errors.push(tag + ' console: ' + m.text()); });
   page.on('dialog', d => { errors.push(tag + ' native dialog: ' + d.message()); d.accept(); });
@@ -129,6 +135,7 @@ async function fullScenario(browser, theme, errors) {
 
   // Лобби
   check(`${T}: тема применена`, (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === theme);
+  check(`${T}: тон темы`, (await page.evaluate(() => document.documentElement.getAttribute('data-tone'))) === TONE[theme]);
   check(`${T}: подключено`, (await page.$eval('#connDot', el => el.className)).includes('on'));
   check(`${T}: иконки отрисованы`, (await page.$$eval('[data-icon]', els => els.filter(e => !e.querySelector('svg')).length)) === 0);
   check(`${T}: пустой рекламный блок скрыт`, !(await H.visible(page, '#adLobby')));
@@ -136,6 +143,15 @@ async function fullScenario(browser, theme, errors) {
   check(`${T}: аватар по имени`, (await page.$eval('#avatar', el => el.textContent)) === 'А');
   await layoutChecks(page, T + ' лобби', w, h);
   await shot(page, `${theme}-${w}-01-lobby`);
+  // Стеклянная панель лобби остаётся сверху при прокрутке (сначала дожидаемся конца её анимации появления)
+  await page.waitForFunction(() => !document.querySelector('.topbar').getAnimations().some(a => a.playState === 'running'), { timeout: 3000 });
+  await page.evaluate(() => { const l = document.getElementById('lobby'); l.scrollTop = 300; l.dispatchEvent(new Event('scroll')); });
+  await sleep(150);
+  const tb = await H.rect(page, '.topbar');
+  check(`${T}: панель лобби прилипает сверху`, tb.top >= 0 && tb.top <= 24 && (await page.$eval('#lobby', el => el.classList.contains('scrolled'))), tb);
+  await page.evaluate(() => { const l = document.getElementById('lobby'); l.scrollTop = 0; l.dispatchEvent(new Event('scroll')); });
+  const fxOn = await page.$eval('.fx', el => getComputedStyle(el).display !== 'none');
+  check(`${T}: лепестки/пузырьки только в темах-сценах`, fxOn === ['sakura', 'lavender', 'aqua'].includes(theme));
 
   // Настройки
   await page.click('[data-ui="settings"]');
@@ -143,7 +159,19 @@ async function fullScenario(browser, theme, errors) {
   const st = await H.rect(page, '#settingsSheet');
   check(`${T}: настройки на экране`, st.top >= 0 && st.bottom <= h, st);
   await shot(page, `${theme}-${w}-02-settings`);
+  // Выбор темы: плитка меняет тему, тон и цвет строки браузера, выбор сохраняется
+  const other = theme === 'aqua' ? 'sakura' : 'aqua';
+  await page.click(`.themes button[data-v="${other}"]`);
+  await sleep(750); // раскрытие темы кругом (View Transition): пока оно идёт, нажатия не доходят до страницы
+  const th = await page.evaluate(() => ({ t: document.documentElement.getAttribute('data-theme'), tone: document.documentElement.getAttribute('data-tone'), bar: document.querySelector('meta[name="theme-color"]').content, saved: JSON.parse(localStorage.getItem('twop_prefs')).theme, on: document.querySelector('.themes button.on').dataset.v, pressed: document.querySelectorAll('.themes button[aria-pressed="true"]').length }));
+  check(`${T}: тема выбирается плиткой`, th.t === other && th.tone === TONE[other] && th.saved === other && th.on === other && th.pressed === 1 && /^#[0-9a-f]{6}$/.test(th.bar), th);
+  const st2 = await H.rect(page, '#settingsSheet');
+  check(`${T}: настройки с плитками тем на экране`, st2.top >= 0 && st2.bottom <= h, st2);
+  await page.click(`.themes button[data-v="${theme === 'dark' || theme === 'light' ? 'auto' : theme}"]`);
+  await sleep(750);
+  check(`${T}: тема возвращается`, (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === theme);
   check(`${T}: язык по умолчанию — «Авто»`, (await page.$eval('.seg[data-pref="lang"] button.on', el => el.dataset.v)) === 'auto');
+  check(`${T}: линза переключателя под выбранным пунктом`, await page.$eval('.seg[data-pref="lang"]', el => { const b = el.querySelector('button.on'); return el.classList.contains('thumbed') && parseFloat(el.style.getPropertyValue('--tx')) === b.offsetLeft && parseFloat(el.style.getPropertyValue('--tw')) === b.offsetWidth; }));
   await page.click('.seg[data-pref="lang"] button[data-v="en"]');
   await sleep(150);
   check(`${T}: язык переключается`, (await page.$eval('#quickPlay b', el => el.textContent)) === 'Quick match');
@@ -184,6 +212,7 @@ async function fullScenario(browser, theme, errors) {
   check(`${T}: меню игр`, await H.visible(page, '#menu'));
   check(`${T}: недоступные боту игры приглушены`, (await page.$$eval('.tile.off', els => els.map(e => e.dataset.k))).join() === 'pk,pt');
   await layoutChecks(page, T + ' меню', w, h);
+  check(`${T}: в комнате фон неподвижен`, await page.$eval('.fx', el => getComputedStyle(el).display === 'none'));
   await shot(page, `${theme}-${w}-04-menu`);
 
   // Крестики-нолики до конца

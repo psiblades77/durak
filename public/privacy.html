@@ -15,10 +15,13 @@
     var p = JSON.parse(localStorage.getItem('twop_prefs') || '{}') || {};
     t = p.theme || 'auto';
   } catch (e) {}
-  if (t !== 'light' && t !== 'dark') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  // Тема и её тон — как в приложении (index.html, js/core.js)
+  var tones = { light: 'light', dark: 'dark', sakura: 'light', lavender: 'dark', sketch: 'light', aqua: 'dark' };
+  if (!Object.prototype.hasOwnProperty.call(tones, t)) t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   // Язык — как в приложении: выбранный в настройках, иначе по браузеру и часовому поясу (js/lang.js)
   var l = window.TwopLang ? window.TwopLang.current() : (/^ru/i.test(navigator.language || '') ? 'ru' : 'en');
   document.documentElement.setAttribute('data-theme', t);
+  document.documentElement.setAttribute('data-tone', tones[t]);
   document.documentElement.setAttribute('data-lang', l);
   document.documentElement.lang = l;
   if (l === 'en') document.title = 'Privacy policy — Two Player Games';
@@ -26,8 +29,12 @@
 </script>
 <style>
   :root { --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-  [data-theme="dark"] { color-scheme: dark; --bg: #0a0b12; --fg: #f3f4f9; --fg-2: rgba(243, 244, 249, .66); --glass: rgba(255, 255, 255, .06); --edge: rgba(255, 255, 255, .1); --spec: rgba(255, 255, 255, .24); --acc: #8f98ff; --a1: rgba(98, 108, 255, .4); --a2: rgba(214, 92, 220, .22); --a3: rgba(38, 200, 175, .18); --shadow: 0 16px 40px -20px rgba(0, 0, 0, .85); }
-  [data-theme="light"] { color-scheme: light; --bg: #eceff8; --fg: #11131b; --fg-2: rgba(17, 19, 27, .66); --glass: rgba(255, 255, 255, .45); --edge: rgba(255, 255, 255, .75); --spec: rgba(255, 255, 255, .96); --acc: #5a60ef; --a1: rgba(118, 132, 255, .46); --a2: rgba(255, 130, 190, .36); --a3: rgba(60, 214, 186, .32); --shadow: 0 14px 34px -18px rgba(40, 48, 110, .38); }
+  [data-tone="dark"] { color-scheme: dark; --bg: #0a0b12; --fg: #f3f4f9; --fg-2: rgba(243, 244, 249, .66); --glass: rgba(255, 255, 255, .06); --edge: rgba(255, 255, 255, .1); --spec: rgba(255, 255, 255, .24); --acc: #8f98ff; --a1: rgba(98, 108, 255, .4); --a2: rgba(214, 92, 220, .22); --a3: rgba(38, 200, 175, .18); --shadow: 0 16px 40px -20px rgba(0, 0, 0, .85); }
+  [data-tone="light"] { color-scheme: light; --bg: #eceff8; --fg: #11131b; --fg-2: rgba(17, 19, 27, .66); --glass: rgba(255, 255, 255, .45); --edge: rgba(255, 255, 255, .75); --spec: rgba(255, 255, 255, .96); --acc: #5a60ef; --a1: rgba(118, 132, 255, .46); --a2: rgba(255, 130, 190, .36); --a3: rgba(60, 214, 186, .32); --shadow: 0 14px 34px -18px rgba(40, 48, 110, .38); }
+  [data-theme="sakura"] { --bg: #fbeaf1; --fg: #2a1b29; --fg-2: rgba(42, 27, 41, .68); --glass: rgba(255, 249, 252, .5); --acc: #cf3a7a; --a1: rgba(125, 191, 243, .55); --a2: rgba(255, 160, 200, .5); --a3: rgba(110, 200, 120, .32); --shadow: 0 14px 34px -18px rgba(160, 50, 105, .4); }
+  [data-theme="lavender"] { --bg: #1b1730; --fg: #f6f2fc; --fg-2: rgba(246, 242, 252, .68); --glass: rgba(225, 210, 255, .075); --edge: rgba(235, 222, 255, .14); --acc: #cdb6ff; --a1: rgba(250, 190, 228, .3); --a2: rgba(150, 128, 240, .36); --a3: rgba(80, 90, 190, .3); }
+  [data-theme="sketch"] { --bg: #f4f2ec; --fg: #17171b; --fg-2: rgba(23, 23, 27, .7); --glass: rgba(255, 255, 251, .6); --edge: rgba(23, 23, 27, .58); --acc: #dc3460; --a1: rgba(255, 90, 140, .14); --a2: rgba(70, 150, 255, .12); --a3: rgba(255, 196, 40, .16); --shadow: 3px 4px 0 -1px rgba(23, 23, 27, .1); }
+  [data-theme="aqua"] { --bg: #08426c; --fg: #ecfcff; --fg-2: rgba(236, 252, 255, .74); --glass: rgba(160, 236, 255, .085); --edge: rgba(190, 245, 255, .2); --acc: #67e8f3; --a1: rgba(150, 240, 255, .3); --a2: rgba(255, 120, 170, .22); --a3: rgba(50, 220, 170, .22); }
   * { box-sizing: border-box; }
   html { background: var(--bg); -webkit-text-size-adjust: 100%; }
   body { margin: 0; min-height: 100vh; font: 16px/1.6 var(--font); color: var(--fg); background: var(--bg); -webkit-font-smoothing: antialiased;

@@ -2,7 +2,7 @@
 // Общая инфраструктура: хранилище, настройки, язык, тема, вибрация, звуки, диалоги, соединение.
 // Скрипты подключаются обычными <script defer>: объявления верхнего уровня общие для всех файлов.
 
-const APP_VERSION = '3.1';
+const APP_VERSION = '3.2';
 const $ = id => document.getElementById(id);
 const qsa = (sel, root) => Array.prototype.slice.call((root || document).querySelectorAll(sel));
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -18,12 +18,25 @@ const LS = mkStore(() => window.localStorage);
 const SS = mkStore(() => window.sessionStorage);
 const readJSON = (store, k) => { try { return JSON.parse(store.get(k) || 'null'); } catch (_) { return null; } };
 
+// ---------- Темы ----------
+// tone — светлая или тёмная основа (общие цвета, строка состояния), bar — цвет строки браузера под верх фона.
+// Тот же список — в скрипте в начале index.html (он ставит тему до отрисовки)
+const THEMES = {
+  light: { tone: 'light', bar: '#eceff8' },
+  dark: { tone: 'dark', bar: '#0a0b12' },
+  sakura: { tone: 'light', bar: '#7dbff3' },
+  lavender: { tone: 'dark', bar: '#3a2e47' },
+  sketch: { tone: 'light', bar: '#f7f6f2' },
+  aqua: { tone: 'dark', bar: '#0a4a66' }
+};
+const isTheme = t => Object.prototype.hasOwnProperty.call(THEMES, t);
+
 // ---------- Настройки ----------
 const prefs = (() => {
   const p = readJSON(LS, 'twop_prefs') || {};
   const oldTheme = LS.get('twop_theme');
   return {
-    theme: ['auto', 'light', 'dark'].indexOf(p.theme) >= 0 ? p.theme : (oldTheme === 'light' || oldTheme === 'dark' ? oldTheme : 'auto'),
+    theme: p.theme === 'auto' || isTheme(p.theme) ? p.theme : (oldTheme === 'light' || oldTheme === 'dark' ? oldTheme : 'auto'),
     // 'auto' — язык определяется по браузеру и часовому поясу (js/lang.js), 'ru' / 'en' — выбран вручную
     lang: window.TwopLang ? window.TwopLang.pref() : (p.lang === 'en' || p.lang === 'ru' ? p.lang : 'auto'),
     sound: p.sound !== false,
@@ -70,7 +83,7 @@ const I18N = {
     },
     tagBot: 'бот', tagMulti: '2–4', tagDuo: 'вдвоём', tagFriends: 'с друзьями',
     leave: 'Выйти', leaveConfirm: 'Выйти из комнаты?', leaveConfirmGame: 'Партия ещё идёт. Выйти из комнаты?', leftRoom: 'Вы вышли из комнаты',
-    yes: 'Да', close: 'Закрыть', settings: 'Настройки', theme: 'Тема', themeAuto: 'Авто', langAuto: 'Авто', themeLight: 'Светлая', themeDark: 'Тёмная',
+    yes: 'Да', close: 'Закрыть', settings: 'Настройки', theme: 'Тема', themeAuto: 'Авто', langAuto: 'Авто', themeLight: 'Светлая', themeDark: 'Тёмная', themeSakura: 'Сакура', themeLavender: 'Лаванда', themeSketch: 'Эскиз', themeAqua: 'Аквариум',
     language: 'Язык', sound: 'Звуки', vibration: 'Вибрация', more: 'Ещё', chat: 'Чат', send: 'Отправить',
     playerLeft: n => `${n || 'Игрок'} вышел из комнаты`, roomGone: 'Комната больше не существует',
     replaced: 'Игра открыта в другой вкладке или на другом устройстве',
@@ -126,7 +139,7 @@ const I18N = {
     },
     tagBot: 'bot', tagMulti: '2–4', tagDuo: '2 players', tagFriends: 'with friends',
     leave: 'Leave', leaveConfirm: 'Leave the room?', leaveConfirmGame: 'The game is still on. Leave the room?', leftRoom: 'You left the room',
-    yes: 'Yes', close: 'Close', settings: 'Settings', theme: 'Theme', themeAuto: 'Auto', langAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
+    yes: 'Yes', close: 'Close', settings: 'Settings', theme: 'Theme', themeAuto: 'Auto', langAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark', themeSakura: 'Sakura', themeLavender: 'Lavender', themeSketch: 'Sketch', themeAqua: 'Aquarium',
     language: 'Language', sound: 'Sounds', vibration: 'Haptics', more: 'More', chat: 'Chat', send: 'Send',
     playerLeft: n => `${n || 'A player'} left the room`, roomGone: 'This room no longer exists',
     replaced: 'The game was opened in another tab or device',
@@ -170,7 +183,7 @@ const ERR_EN = {
   'Слово: 3–15 символов, только буквы и пробелы': 'Word: 3–15 characters, letters and spaces only', 'Только буквы и пробелы': 'Letters and spaces only',
   'Введите категорию': 'Enter a category', 'Введите предмет': 'Enter an item', 'Введите догадку': 'Enter your guess',
   'В комнате нет мест': 'The room is full', 'Сейчас нельзя занять место': 'You can’t take a seat right now',
-  'Сюда корабль не встанет': 'The ship doesn’t fit here'
+  'Сюда корабль не встанет': 'The ship doesn’t fit here', 'Слишком часто, подождите немного': 'Too fast, please wait a moment'
 };
 function errText(m) {
   if (lang !== 'en') return m === 'Вы уже берете карты' ? 'Вы уже берёте карты' : m;
@@ -202,12 +215,15 @@ const mqLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: li
 const effectiveTheme = () => (prefs.theme === 'auto' ? (mqLight && mqLight.matches ? 'light' : 'dark') : prefs.theme);
 function applyTheme() {
   const t = effectiveTheme();
-  document.documentElement.setAttribute('data-theme', t);
+  const th = THEMES[t] || THEMES.dark;
+  const root = document.documentElement;
+  root.setAttribute('data-theme', t);
+  root.setAttribute('data-tone', th.tone);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = t === 'light' ? '#eceff8' : '#0a0b12';
+  if (meta) meta.content = th.bar;
   try {
     const sb = window.IOSBridge && window.IOSBridge.statusBar;
-    if (sb && sb.setStyle) sb.setStyle({ style: t === 'light' ? 'LIGHT' : 'DARK' });
+    if (sb && sb.setStyle) sb.setStyle({ style: th.tone === 'light' ? 'LIGHT' : 'DARK' });
   } catch (_) {}
 }
 if (mqLight) {
@@ -371,7 +387,17 @@ async function copyText(t) {
 // Токен вкладки: в sessionStorage (переживает перезагрузку), а при новой вкладке/перезапуске
 // приложения берём сохранённый в localStorage — так можно вернуться на своё место после закрытия
 let tok = SS.get('t') || LS.get('twop_token');
-if (!tok) tok = Math.random().toString(36).slice(2) + Date.now().toString(36);
+// Токен — ключ к месту в комнате: делаем его непредсказуемым (криптографический генератор, если он есть)
+function newToken() {
+  try {
+    const b = new Uint8Array(12);
+    crypto.getRandomValues(b);
+    return btoa(String.fromCharCode.apply(null, b)).replace(/\+/g, '-').replace(/\//g, '_');
+  } catch (_) {
+    return Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+}
+if (!tok) tok = newToken();
 SS.set('t', tok);
 if (!LS.get('twop_token')) LS.set('twop_token', tok);
 

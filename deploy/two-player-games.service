@@ -14,13 +14,36 @@ WorkingDirectory=/opt/two-player-games
 ExecStart=/usr/bin/node server.js
 Restart=always
 RestartSec=2
-# SIGTERM: сервер сохраняет комнаты в data/rooms.json и закрывает соединения (клиенты переподключатся)
+# SIGTERM: сервер сохраняет комнаты и закрывает соединения (клиенты переподключатся)
 KillSignal=SIGTERM
 TimeoutStopSec=10
 Environment=NODE_ENV=production
 Environment=PORT=3000
 Environment=HOST=127.0.0.1
+# Комнаты сохраняются в /var/lib/two-player-games (systemd создаёт папку сам, см. StateDirectory)
+Environment=ROOMS_FILE=/var/lib/two-player-games/rooms.json
 # Environment=PUBLIC_URL=https://games.example.com
+
+# Каждый игрок — открытое соединение: стандартного лимита в 1024 файла хватило бы примерно на тысячу человек
+LimitNOFILE=65536
+# Память: при утечке или атаке процесс перезапустится, а не съест весь сервер
+MemoryMax=768M
+
+# Изоляция: процесс может писать только в свою папку данных и не может повышать права
+StateDirectory=two-player-games
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
 
 [Install]
 WantedBy=multi-user.target

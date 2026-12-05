@@ -94,12 +94,17 @@ const TOPICS = {
   ru: ['бурундук', 'Президент', 'робот-повар', 'дракон', 'космический кот', 'ёжик в тумане', 'бабушка-супергерой', 'король пиццы', 'вампир-вегетарианец', 'сонный волшебник', 'ниндзя-официант', 'пингвин-директор'],
   en: ['chipmunk', 'the President', 'robot chef', 'dragon', 'space cat', 'hedgehog in the fog', 'superhero granny', 'pizza king', 'vegetarian vampire', 'sleepy wizard', 'ninja waiter', 'penguin CEO']
 };
-const JPEG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+const JPEG_RE = /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/; // «/9j/» — так в base64 начинается любой JPEG (байты FF D8 FF)
+// Рисунок 600×600 в JPEG весит 30–300 КБ; потолок с большим запасом. Клиент сам пережимает, если вышло больше
+const IMG_MAX = 1e6;
+// Все рисунки во всех комнатах вместе — не больше IMG_BUDGET_MB (по умолчанию 200 МБ): память сервера не забить
+const IMG_TOTAL = (Number(process.env.IMG_BUDGET_MB) > 0 ? Number(process.env.IMG_BUDGET_MB) : 200) * 1e6;
 
 const pt = {
   kind: 'pt', min: 2, max: 2, noResign: true,
+  sharedView: true, // view не зависит от места: сервер сериализует рисунки один раз на всю комнату
   create: () => ({ phase: 'mode', mode: null, theme: null, themeIdx: 0, imgs: [null, null, null, null], winner: null }),
-  move(room, p, m) {
+  move(room, p, m, ctx) {
     const g = room.g;
     if (g.phase === 'mode' && m.t === 'pmode' && (m.mode === 'each' || m.mode === 'topic')) {
       const L = m.mode === 'each' ? STYLES : TOPICS;
@@ -108,7 +113,8 @@ const pt = {
       g.theme = L.ru[g.themeIdx];
       g.phase = 'draw';
     } else if (g.phase === 'draw' && m.t === 'pimg' && g.imgs[p] === null) {
-      if (typeof m.img !== 'string' || m.img.length > 1.5e6 || !JPEG_RE.test(m.img)) return 'Рисунок не принят';
+      if (typeof m.img !== 'string' || m.img.length > IMG_MAX || !JPEG_RE.test(m.img)) return 'Рисунок не принят';
+      if (ctx && ctx.imageBytes && ctx.imageBytes() + m.img.length > IMG_TOTAL) return 'Сервер временно перегружен';
       g.imgs[p] = m.img;
       if (room.ids.every((id, i) => !id || g.imgs[i] !== null)) { g.phase = 'done'; g.winner = -1; }
     }
@@ -126,4 +132,4 @@ const pt = {
   }
 };
 
-module.exports = { pk, pt, _: { pick } };
+module.exports = { pk, pt, IMG_MAX, _: { pick } };

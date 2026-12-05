@@ -174,6 +174,13 @@ function feedback(prev, s) {
   }
 }
 
+// Короткий «прыжок» элемента при изменении (счёт, буква аватара): класс снимается и ставится заново
+function bump(el) {
+  el.classList.remove('bump');
+  void el.offsetWidth;
+  el.classList.add('bump');
+}
+
 // Конфетти при победе: цвета игр, только CSS-анимация, без библиотек
 function confetti() {
   if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -261,11 +268,19 @@ function renderBar(active) {
   const a = me >= 0 ? me : active[0], b = active.filter(i => i !== a)[0];
   const showScore = S.kind || S.score.some(x => x > 0);
   $('score').hidden = !showScore || active.length < 2;
-  $('score').textContent = active.length > 2 ? `${T('you')} ${S.score[a] || 0}` : `${S.score[a] || 0} : ${b === undefined ? 0 : S.score[b] || 0}`;
+  const sc = active.length > 2 ? `${T('you')} ${S.score[a] || 0}` : `${S.score[a] || 0} : ${b === undefined ? 0 : S.score[b] || 0}`;
+  if ($('score').textContent !== sc) {
+    const had = $('score').textContent;
+    $('score').textContent = sc;
+    if (had) bump($('score'));
+  }
 }
 
 function renderWait() {
-  $('wcode').innerHTML = S.code.split('').map(ch => `<span>${esc(ch)}</span>`).join('');
+  if ($('wcode').getAttribute('data-c') !== S.code) {
+    $('wcode').innerHTML = S.code.split('').map(ch => `<span>${esc(ch)}</span>`).join('');
+    $('wcode').setAttribute('data-c', S.code);
+  }
   const rows = [];
   for (let i = 0; i < 4; i++) {
     if (S.peers[i]) {
@@ -368,7 +383,7 @@ function renderOver() {
 }
 
 // ---------- Чат ----------
-let chat = [], unread = 0, chatOpen = false;
+let chat = [], unread = 0, chatOpen = false, chatSeq = 0;
 function setChat(open, focus) {
   chatOpen = open;
   $('drawer').hidden = !open;
@@ -384,12 +399,16 @@ function setChat(open, focus) {
 }
 function renderChat() {
   const l = $('cList');
+  // Новые с прошлой отрисовки сообщения въезжают; история и первая отрисовка — без анимации
+  const seen = renderChat.seen;
+  renderChat.seen = chatSeq;
   l.innerHTML = chat.length
-    ? chat.map(m => `<div class="cm${S && m.from === S.me && !m.spec && S.me >= 0 ? ' me' : ''}${m.spec ? ' spec' : ''}"><b>${esc(m.from === 1 && S && S.isBot ? T('botName') : m.name)}${m.spec ? ` · ${T('spectator').toLowerCase()}` : ''}</b><span>${esc(m.text)}</span></div>`).join('')
+    ? chat.map(m => `<div class="cm${S && m.from === S.me && !m.spec && S.me >= 0 ? ' me' : ''}${m.spec ? ' spec' : ''}${seen !== undefined && m.seq > seen ? ' in' : ''}"><b>${esc(m.from === 1 && S && S.isBot ? T('botName') : m.name)}${m.spec ? ` · ${T('spectator').toLowerCase()}` : ''}</b><span>${esc(m.text)}</span></div>`).join('')
     : `<p class="hint center">${T('chatEmpty')}</p>`;
   l.scrollTop = l.scrollHeight;
 }
 function addChat(m) {
+  m.seq = ++chatSeq;
   chat.push(m);
   if (chat.length > 100) chat.shift();
   if (chatOpen) return renderChat();
@@ -458,21 +477,57 @@ const MORE = {
   leave: () => leaveRoom()
 };
 
-function syncSettings() {
+// Стеклянная «линза» под выбранным пунктом переключателя: едет к нему с пружиной (CSS: .seg::before)
+function placeThumbs() {
   qsa('.seg[data-pref]').forEach(seg => {
-    const v = prefs[seg.getAttribute('data-pref')];
-    qsa('button', seg).forEach(b => b.classList.toggle('on', b.getAttribute('data-v') === v));
+    const on = seg.querySelector('button.on');
+    if (!on || !seg.offsetWidth) return;
+    seg.style.setProperty('--tx', on.offsetLeft + 'px');
+    seg.style.setProperty('--tw', on.offsetWidth + 'px');
+    // Первый раз — без поездки из угла: линза включается кадром позже, уже на месте
+    if (!seg.classList.contains('thumbed')) requestAnimationFrame(() => seg.classList.add('thumbed'));
   });
+}
+function syncSettings() {
+  qsa('.seg[data-pref], .themes[data-pref]').forEach(seg => {
+    const v = prefs[seg.getAttribute('data-pref')];
+    qsa('button', seg).forEach(b => {
+      const on = b.getAttribute('data-v') === v;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  });
+  placeThumbs();
   qsa('input.switch[data-pref]').forEach(sw => { sw.checked = !!prefs[sw.getAttribute('data-pref')]; });
 }
 function openSettings() {
-  syncSettings();
   showModal('settingsSheet');
+  syncSettings();
+}
+// Смена темы: новая тема раскрывается кругом от нажатой плитки (View Transitions — Chrome 111+, Safari 18+).
+// Где этого нет или включено «Уменьшить движение» — тема меняется сразу
+let themeFrom = null;
+function switchTheme() {
+  const from = themeFrom;
+  themeFrom = null;
+  const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!document.startViewTransition || calm || document.hidden || !from) return applyTheme();
+  let vt;
+  try { vt = document.startViewTransition(applyTheme); } catch (_) { return applyTheme(); }
+  if (!vt || !vt.ready) return;
+  vt.ready.then(() => {
+    const x = from[0], y = from[1];
+    const r = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)));
+    document.documentElement.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+      { duration: 420, easing: 'cubic-bezier(.3, .7, .2, 1)', pseudoElement: '::view-transition-new(root)' }
+    );
+  }).catch(() => {});
 }
 function setPref(k, v) {
   prefs[k] = v;
   savePrefs();
-  if (k === 'theme') applyTheme();
+  if (k === 'theme') switchTheme();
   if (k === 'lang') {
     lang = langFor(v);
     applyLanguage();
@@ -644,13 +699,29 @@ function resetToLobby(silent) {
 // ---------- Лобби ----------
 function updateAvatar() {
   const n = $('guest').value.trim();
-  $('avatar').textContent = n ? n[0].toUpperCase() : '?';
+  const ch = n ? n[0].toUpperCase() : '?';
+  if ($('avatar').textContent === ch) return;
+  const had = $('avatar').textContent;
+  $('avatar').textContent = ch;
+  if (had) bump($('avatar'));
 }
 function updateResume() {
   const last = readJSON(LS, 'twop_last');
   const show = !S && !code && !!last && !!last.code && Date.now() - last.at < 10 * 60e3;
   $('resumeCard').hidden = !show;
   if (show) $('resumeSub').textContent = (last.kind && I18N[lang].games[last.kind] ? I18N[lang].games[last.kind][0] + ' · ' : '') + `${T('room')} ${last.code}`;
+}
+
+// Рисунок в JPEG. Сервер принимает до миллиона символов: если очень пёстрый рисунок вышел больше, пережимаем
+function drawingJpeg() {
+  for (const q of [0.88, 0.75, 0.6, 0.45]) {
+    const url = cv.toDataURL('image/jpeg', q);
+    if (url.length <= 990000) return url;
+  }
+  const small = document.createElement('canvas');
+  small.width = small.height = 400;
+  small.getContext('2d').drawImage(cv, 0, 0, 400, 400);
+  return small.toDataURL('image/jpeg', 0.6);
 }
 
 const UI = {
@@ -669,7 +740,7 @@ const UI = {
   psubmit: async () => {
     if (!(await ask(tr('Отправить рисунок? Изменить его будет нельзя.', 'Submit the drawing? You can’t change it later.'), { yes: tr('Отправить', 'Submit') }))) return;
     haptic('medium');
-    myImg = cv.toDataURL('image/jpeg', 0.88);
+    myImg = drawingJpeg();
     send({ t: 'pimg', img: myImg });
     render();
   },
@@ -702,8 +773,13 @@ document.addEventListener('click', async e => {
   const more = t.closest('[data-more]');
   if (more) { hideModal('moreSheet'); return MORE[more.getAttribute('data-more')](); }
 
-  const seg = t.closest('.seg[data-pref] button[data-v]');
-  if (seg) { haptic('light'); return setPref(seg.parentNode.getAttribute('data-pref'), seg.getAttribute('data-v')); }
+  const seg = t.closest('.seg[data-pref] button[data-v], .themes[data-pref] button[data-v]');
+  if (seg) {
+    haptic('light');
+    const r = seg.getBoundingClientRect();
+    if (seg.parentNode.getAttribute('data-pref') === 'theme') themeFrom = [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
+    return setPref(seg.parentNode.getAttribute('data-pref'), seg.getAttribute('data-v'));
+  }
 
   const gd = t.closest('[data-guide]');
   if (gd) { haptic('light'); return openGuide(gd.getAttribute('data-guide')); }
@@ -891,6 +967,9 @@ $('appVersion').textContent = 'v' + APP_VERSION;
 qsa('a.ext-link').forEach(a => { if (!isNativeApp) { a.target = '_blank'; a.rel = 'noopener'; } });
 renderGamesList();
 initGlassLight();
+window.addEventListener('resize', () => { if (!$('settingsSheet').hidden) placeThumbs(); });
+// Лобби прокручено: под вырезом экрана появляется матовая полоса (см. #lobby::before)
+$('lobby').addEventListener('scroll', function () { this.classList.toggle('scrolled', this.scrollTop > 4); }, { passive: true });
 if (!canVibrate) $('vibSetting').hidden = true;
 applyTheme();
 applyLanguage();

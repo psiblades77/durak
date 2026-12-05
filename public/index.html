@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="dark">
+<html lang="ru" data-theme="dark" data-tone="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
@@ -32,18 +32,26 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
 
-<!-- Тема ставится до отрисовки, иначе у светлой темы при загрузке мелькает тёмная -->
+<!-- Тема ставится до отрисовки, иначе при загрузке мелькает другая. Тон — светлая или тёмная основа темы;
+     второй цвет — для строки браузера (совпадает с верхом фона). Список тем — как THEMES в js/core.js -->
 <script>
 (function () {
-  var t = 'auto';
+  var d = document.documentElement, t = 'auto';
+  var themes = { light: ['light', '#eceff8'], dark: ['dark', '#0a0b12'], sakura: ['light', '#7dbff3'], lavender: ['dark', '#3a2e47'], sketch: ['light', '#f7f6f2'], aqua: ['dark', '#0a4a66'] };
   try {
     var p = JSON.parse(localStorage.getItem('twop_prefs') || '{}') || {};
     t = p.theme || localStorage.getItem('twop_theme') || 'auto';
   } catch (e) {}
-  if (t !== 'light' && t !== 'dark') {
+  if (!Object.prototype.hasOwnProperty.call(themes, t)) {
     t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   }
-  document.documentElement.setAttribute('data-theme', t);
+  d.setAttribute('data-theme', t);
+  d.setAttribute('data-tone', themes[t][0]);
+  var m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.setAttribute('content', themes[t][1]);
+  // Слабое устройство или экономия трафика: фон без движущихся лепестков и пузырьков
+  var n = navigator, c = n.connection;
+  if ((n.deviceMemory && n.deviceMemory < 4) || (c && c.saveData)) d.className += ' lite-fx';
 })();
 </script>
 <!-- Язык тоже определяется до отрисовки: по настройке, браузеру и часовому поясу -->
@@ -58,14 +66,14 @@
 </head>
 <body>
 
-<div class="aura" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i><i class="a4"></i></div>
+<div class="aura" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i><i class="a4"></i><div class="fx"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
 
 <!-- ======================= ГЛАВНЫЙ ЭКРАН ======================= -->
 <div id="lobby" class="screen">
-  <header class="topbar">
+  <header class="topbar glass">
     <div class="brand"><span class="logo" aria-hidden="true"><i></i><i></i></span><span data-i18n="appShort">Игры</span></div>
     <span class="pill status-pill" id="connPill"><i class="dot" id="connDot"></i><span id="connTxt">…</span></span>
-    <button class="icon-btn glass" data-ui="settings" data-i18n-aria="settings" aria-label="Настройки"><i class="ico" data-icon="sliders"></i></button>
+    <button class="icon-btn ghost" data-ui="settings" data-i18n-aria="settings" aria-label="Настройки"><i class="ico" data-icon="sliders"></i></button>
   </header>
 
   <main class="lobby">
@@ -217,9 +225,15 @@
 
 <section id="settingsSheet" class="sheet modal glass-strong" role="dialog" aria-modal="true" hidden>
   <div class="sheet-head"><h2 data-i18n="settings">Настройки</h2><button class="icon-btn ghost sm" data-ui="settingsClose" data-i18n-aria="close" aria-label="Закрыть"><i class="ico" data-icon="x"></i></button></div>
-  <div class="setting"><span data-i18n="theme">Тема</span>
-    <div class="seg" data-pref="theme">
-      <button data-v="auto" data-i18n="themeAuto">Авто</button><button data-v="light" data-i18n="themeLight">Светлая</button><button data-v="dark" data-i18n="themeDark">Тёмная</button>
+  <div class="setting col"><span data-i18n="theme">Тема</span>
+    <div class="themes" data-pref="theme">
+      <button data-v="auto"><i class="tp tp-auto"></i><span data-i18n="themeAuto">Авто</span></button>
+      <button data-v="light"><i class="tp tp-light"></i><span data-i18n="themeLight">Светлая</span></button>
+      <button data-v="dark"><i class="tp tp-dark"></i><span data-i18n="themeDark">Тёмная</span></button>
+      <button data-v="sakura"><i class="tp tp-sakura"></i><span data-i18n="themeSakura">Сакура</span></button>
+      <button data-v="lavender"><i class="tp tp-lavender"></i><span data-i18n="themeLavender">Лаванда</span></button>
+      <button data-v="sketch"><i class="tp tp-sketch"></i><span data-i18n="themeSketch">Эскиз</span></button>
+      <button data-v="aqua"><i class="tp tp-aqua"></i><span data-i18n="themeAqua">Аквариум</span></button>
     </div>
   </div>
   <div class="setting"><span data-i18n="language">Язык</span>

@@ -6,6 +6,8 @@
 //   а после релиза хэш меняется, и новый файл скачивается сразу.
 // • Ссылки для превью (og:image, og:url) становятся абсолютными: PUBLIC_URL или адрес из запроса.
 // • ETag/304, честный 404 для отсутствующих файлов, остальные пути — одностраничное приложение.
+// • Политика безопасности контента (CSP): скрипты только свои и с https (реклама), встроенные —
+//   только наши, по хэшу; обработчики в разметке (onerror=… и т. п.) запрещены — это главная защита от XSS.
 const fs = require('fs'), path = require('path'), zlib = require('zlib'), crypto = require('crypto');
 
 const MIME = {
@@ -33,9 +35,43 @@ const IMMUTABLE = 'public, max-age=31536000, immutable';
 const ASSET_RE = /(\s(?:src|href)=")((?![a-z][a-z0-9+.-]*:|\/\/|#)[^"?#]+\.(?:js|css|svg|png|webmanifest))(")/gi;
 const OG_RE = /(<meta\s+(?:property|name)="(?:og:image|og:url|twitter:image)"\s+content=")\/([^"]*)"/g;
 const PUBLIC_URL = String(process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+const INLINE_SCRIPT_RE = /<script(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi;
+// CSP=report-only — только сообщать о нарушениях в консоль браузера, CSP=off — не отправлять заголовок
+const CSP_MODE = String(process.env.CSP || 'on').toLowerCase();
+const CSP_HEADER = CSP_MODE === 'report-only' ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy';
 
 const shortHash = buf => crypto.createHash('sha1').update(buf).digest('hex').slice(0, 10);
 const cache = new Map();
+const loading = new Map(); // файл → ожидающие колбэки: одновременные запросы не читают и не сжимают файл повторно
+
+// CSP для страницы: хэши её встроенных скриптов (тема и язык до отрисовки) + источники рекламы Google.
+// AdSense берёт скрипты и фреймы с меняющихся доменов Google, поэтому для внешних — https: целиком,
+// а 'unsafe-eval' Google требует в своей рекомендованной политике
+function cspFor(html) {
+  const hashes = [];
+  html.replace(INLINE_SCRIPT_RE, (m, code) => {
+    // Браузер считает хэш после того, как парсер HTML превратил переводы строк CRLF и CR в LF
+    const text = code.replace(/\r\n?/g, '\n');
+    hashes.push(`'sha256-${crypto.createHash('sha256').update(text, 'utf8').digest('base64')}'`);
+    return m;
+  });
+  return [
+    "default-src 'self'",
+    `script-src 'self' ${hashes.join(' ')} 'unsafe-eval' https:`.replace(/\s+/g, ' '),
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data: https:",
+    "connect-src 'self' ws: wss: https:",
+    "frame-src https:",
+    "worker-src 'self' blob:",
+    "media-src 'self' data: blob:",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'"
+  ].join('; ');
+}
 
 function compress(raw, cb) {
   let left = 2;
@@ -76,8 +112,16 @@ const depsFresh = deps => deps.every(d => {
 function load(file, stats, pubDir, cb) {
   const hit = cache.get(file);
   if (hit && hit.mtimeMs === stats.mtimeMs && hit.size === stats.size && (!hit.deps || depsFresh(hit.deps))) return cb(null, hit);
+  const waiting = loading.get(file);
+  if (waiting) return waiting.push(cb);
+  loading.set(file, [cb]);
+  const finish = (e, entry) => {
+    const list = loading.get(file) || [];
+    loading.delete(file);
+    list.forEach(f => f(e, entry));
+  };
   fs.readFile(file, (e, raw) => {
-    if (e) return cb(e);
+    if (e) return finish(e);
     const ext = path.extname(file);
     const entry = { mtimeMs: stats.mtimeMs, size: stats.size, ext };
     if (ext === '.html') {
@@ -87,13 +131,14 @@ function load(file, stats, pubDir, cb) {
       OG_RE.lastIndex = 0;
       entry.needsOrigin = OG_RE.test(v.out);
       entry.variants = new Map(); // адрес сайта → готовый ответ (обычно один)
+      entry.csp = cspFor(v.out);
       raw = Buffer.from(v.out, 'utf8');
     }
     makeBody(raw, ext, body => {
       Object.assign(entry, body);
       if (cache.size > 300) cache.clear();
       cache.set(file, entry);
-      cb(null, entry);
+      finish(null, entry);
     });
   });
 }
@@ -114,6 +159,8 @@ function bodyFor(entry, req, cb) {
   if (!origin) return cb(entry);
   const v = entry.variants.get(origin);
   if (v) return cb(v);
+  // Вариантов не больше 8: иначе запросы с выдуманными Host заставляли бы сервер сжимать страницу заново каждый раз
+  if (entry.variants.size >= 8) return cb(entry);
   makeBody(Buffer.from(entry.template.replace(OG_RE, (m, pre, rest) => `${pre}${origin}/${rest}"`), 'utf8'), '.html', body => {
     if (entry.variants.size < 8) entry.variants.set(origin, body); // чужие Host не раздувают память
     cb(body);
@@ -167,7 +214,10 @@ function handler(pubDir) {
           'ETag': body.etag,
           'Vary': 'Accept-Encoding'
         };
-        if (ext === '.html') headers['Cross-Origin-Opener-Policy'] = 'same-origin-allow-popups';
+        if (ext === '.html') {
+          headers['Cross-Origin-Opener-Policy'] = 'same-origin-allow-popups';
+          if (CSP_MODE !== 'off' && entry.csp) headers[CSP_HEADER] = entry.csp + (isHttps(req) ? '; upgrade-insecure-requests' : '');
+        }
         const inm = req.headers['if-none-match'];
         if (inm && inm.split(/\s*,\s*/).includes(body.etag)) {
           res.writeHead(304, headers);

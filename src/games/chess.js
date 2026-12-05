@@ -251,7 +251,8 @@ function view(room, p) {
   };
 }
 
-function bot(room, me) {
+// opts.fast — сервер под нагрузкой: думаем меньше (см. botLoad в rooms.js)
+function bot(room, me, opts) {
   const g = room.g;
   if (g.drawOffer !== null && g.drawOffer !== me) {
     // Соглашается на ничью, только если сам проигрывает
@@ -260,7 +261,7 @@ function bot(room, me) {
   if (g.turn !== me) return null;
   const legal = legalMoves(g, me);
   if (!legal.length) return null;
-  const best = ai.bestMove(g, me, { timeMs: 160, maxDepth: 4 });
+  const best = ai.bestMove(g, me, opts && opts.fast ? { timeMs: 25, maxDepth: 2 } : { timeMs: 160, maxDepth: 4 });
   const ok = best && legal.find(m => m.from === best.from && m.to === best.to);
   const mv = ok ? best : legal[(Math.random() * legal.length) | 0];
   return { t: 'chess_move', from: mv.from, to: mv.to, promo: mv.promo || 'q' };

@@ -19,7 +19,13 @@ function startServer() {
   return new Promise((resolve, reject) => {
     srv = spawn(process.execPath, ['server.js'], {
       cwd: ROOT,
-      env: Object.assign({}, process.env, { PORT, GRACE_MENU_MS: 1200, ROOMS_FILE, PERSIST_INTERVAL_MS: 200 }),
+      // Маленькие лимиты, чтобы проверить защиту быстро. Они действуют только на «внешние» адреса (X-Forwarded-For):
+      // локальные подключения тестов без этого заголовка не ограничиваются
+      env: Object.assign({}, process.env, {
+        PORT, GRACE_MENU_MS: 1200, ROOMS_FILE, PERSIST_INTERVAL_MS: 200,
+        RL_HTTP_BURST: 40, RL_HTTP_RATE: 1, MAX_WS_PER_IP: 4, RL_WS_BURST: 6, RL_WS_RATE: 0.01,
+        RL_ROOM_BURST: 5, RL_ROOM_RATE: 0.01, RL_JOIN_FAIL_BURST: 5, RL_JOIN_FAIL_RATE: 0.01
+      }),
       stdio: ['ignore', 'pipe', 'pipe']
     });
     let log = '';
@@ -49,6 +55,18 @@ function client(opts) {
   ws.on('error', () => {});
   return new Promise(res => ws.on('open', () => res(ws)));
 }
+// Подключение, которое сервер может отклонить: { ok, ws } или { ok: false, status }
+function tryWs(headers) {
+  return new Promise(res => {
+    const ws = new WebSocket(URL, { headers: headers || {} });
+    ws.msgs = [];
+    ws.on('message', d => { const m = JSON.parse(d); ws.msgs.push(m); if (m.t === 'state') ws.state = m; });
+    ws.on('open', () => res({ ok: true, ws }));
+    ws.on('unexpected-response', (req, r) => { res({ ok: false, status: r.statusCode }); req.destroy(); });
+    ws.on('error', e => res({ ok: false, error: e.message }));
+  });
+}
+const closed = ws => new Promise(res => { if (ws.readyState === 3) return res(ws.closeCode); ws.on('close', c => { ws.closeCode = c; res(c); }); });
 const send = (ws, o) => ws.send(JSON.stringify(o));
 const last = (ws, t) => ws.msgs.slice().reverse().find(m => m.t === t);
 
@@ -274,6 +292,138 @@ async function main() {
     send(c, { t: 'join', token: 'zz' }); await sleep(120);
     check('сервер пережил огромное и битое сообщение', !!c.state);
     c.close();
+  }
+
+  // ---------- Защита: заголовки, лимиты, Origin ----------
+  {
+    const r = await get('/');
+    const csp = r.headers['content-security-policy'] || '';
+    const scriptSrc = (/script-src ([^;]+)/.exec(csp) || [])[1] || '';
+    check('csp: заголовок есть', /default-src 'self'/.test(csp) && /object-src 'none'/.test(csp) && /frame-ancestors 'self'/.test(csp), csp);
+    check('csp: встроенные обработчики запрещены', !!scriptSrc && !/unsafe-inline/.test(scriptSrc), scriptSrc);
+    const html = (await get('/')).body.toString();
+    const inline = [...html.matchAll(/<script(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi)].map(x => x[1]);
+    const okHashes = inline.every(code => csp.includes(`'sha256-${require('crypto').createHash('sha256').update(code.replace(/\r\n?/g, '\n'), 'utf8').digest('base64')}'`));
+    check('csp: встроенные скрипты страницы разрешены по хэшу', inline.length >= 1 && okHashes, inline.length);
+    const pcsp = (await get('/privacy.html')).headers['content-security-policy'] || '';
+    check('csp: у политики конфиденциальности свой хэш', /sha256-/.test(pcsp) && pcsp !== csp);
+    check('csp: за https — upgrade-insecure-requests', /upgrade-insecure-requests/.test((await get('/', { 'X-Forwarded-Proto': 'https' })).headers['content-security-policy']));
+    check('http: только GET и HEAD', (await get('/', {}, 'POST')).status === 405);
+
+    // Выдуманные Host: вариантов страницы не больше 8, дальше — общий (без пересжатия на каждый запрос)
+    let rel = true;
+    for (let i = 0; i < 12; i++) {
+      const b = (await get('/', { Host: `h${i}.example` })).body.toString();
+      if (i >= 9) rel = rel && b.includes('content="/icons/og-image.jpg"');
+    }
+    check('http: чужие Host не плодят варианты страницы', rel);
+
+    // Лимит HTTP по IP (в тесте 40 запросов): дальше 429, но /healthz отвечает всегда
+    const ip = { 'X-Forwarded-For': '203.0.113.7' };
+    let codes = [];
+    for (let i = 0; i < 45; i++) codes.push((await get('/robots.txt', ip)).status);
+    check('лимит http: после запаса — 429', codes.slice(0, 40).every(c => c === 200) && codes.slice(40).every(c => c === 429), codes.join(','));
+    check('лимит http: /healthz не ограничен', (await get('/healthz', ip)).status === 200);
+    check('лимит http: адрес берётся последний из X-Forwarded-For (подделка слева не помогает)',
+      (await get('/robots.txt', { 'X-Forwarded-For': '198.51.100.1, 203.0.113.7' })).status === 429 &&
+      (await get('/robots.txt', { 'X-Forwarded-For': '203.0.113.7, 198.51.100.1' })).status === 200);
+    check('лимит http: другие адреса не страдают', (await get('/robots.txt', { 'X-Forwarded-For': '203.0.113.8' })).status === 200);
+
+    // Origin: чужой сайт не подключит своих посетителей к нашему серверу
+    const evil = await tryWs({ Origin: 'https://evil.example' });
+    check('ws: чужой Origin — отказ', !evil.ok && evil.status === 403, evil);
+    const own = await tryWs({ Origin: 'http://127.0.0.1:' + PORT });
+    check('ws: свой сайт подключается', own.ok);
+    const ios = await tryWs({ Origin: 'capacitor://localhost' });
+    check('ws: приложение iOS подключается', ios.ok);
+    const proxied = await tryWs({ Origin: 'https://games.example.com', Host: 'games.example.com' });
+    check('ws: свой домен за прокси подключается', proxied.ok);
+    [own, ios, proxied].forEach(x => x.ok && x.ws.close());
+
+    // Соединений с одного IP — не больше 4 (в тесте), открывать их — не чаще 6 подряд
+    const wip = { 'X-Forwarded-For': '198.51.100.20' };
+    const socks = [];
+    for (let i = 0; i < 4; i++) socks.push(await tryWs(wip));
+    const fifth = await tryWs(wip);
+    check('ws: лимит соединений с одного IP', socks.every(x => x.ok) && !fifth.ok && fifth.status === 429, fifth);
+    check('ws: другой IP подключается', (await tryWs({ 'X-Forwarded-For': '198.51.100.21' })).ok);
+    socks.forEach(x => x.ws.close());
+    await sleep(150);
+    const again = [await tryWs(wip), await tryWs(wip), await tryWs(wip)];
+    check('ws: частое переподключение ограничено', again[0].ok && again[1].ok && !again[2].ok && again[2].status === 429, again.map(x => x.ok));
+    again.forEach(x => x.ok && x.ws.close());
+
+    // Флуд сообщениями: лишние отбрасываются, а упорный флудер отключается (код 1008)
+    const fl = await tryWs({ 'X-Forwarded-For': '198.51.100.30' });
+    for (let i = 0; i < 400; i++) fl.ws.send('{"t":"ping"}');
+    const code = await Promise.race([closed(fl.ws), sleep(1500).then(() => 'open')]);
+    const pongs = fl.ws.msgs.filter(m => m.t === 'pong').length;
+    check('ws: флуд — отключение с кодом 1008', code === 1008, code);
+    check('ws: при флуде обработана только малая часть', pongs > 0 && pongs < 80, pongs);
+
+    // Большое сообщение вне «Портретов» даже не разбирается
+    const big = await client();
+    send(big, { t: 'join', token: 'bigA', name: 'A' }); await sleep(100);
+    send(big, { t: 'chat', text: 'x'.repeat(100000) }); await sleep(150);
+    check('ws: большое сообщение вне рисунка отброшено', !big.msgs.some(m => m.t === 'chat') && big.readyState === 1);
+    big.close();
+
+    // Перебор кодов комнат и создание комнат ограничены по IP
+    const jg = await tryWs({ 'X-Forwarded-For': '198.51.100.40' });
+    for (const c of ['QQQA', 'QQQB', 'QQQC', 'QQQD', 'QQQE', 'QQQF']) { send(jg.ws, { t: 'join', code: c, token: 'jg1' }); await sleep(40); }
+    const errs = jg.ws.msgs.filter(m => m.t === 'err').map(m => m.m);
+    check('лимит: перебор кодов комнат', errs.slice(0, 5).every(m => /не найдена/.test(m)) && /Слишком часто/.test(errs[5]), errs);
+    jg.ws.close();
+    const rc = await tryWs({ 'X-Forwarded-For': '198.51.100.41' });
+    for (let i = 0; i < 6; i++) { send(rc.ws, { t: 'join', token: 'rc' + i, name: 'R' }); await sleep(40); }
+    const rerr = rc.ws.msgs.filter(m => m.t === 'err').map(m => m.m);
+    check('лимит: создание комнат с одного IP', rerr.length === 1 && /Слишком часто/.test(rerr[0]), rerr);
+    rc.ws.close();
+
+    // Чат: не больше 8 сообщений подряд с соединения
+    const ch = await tryWs({ 'X-Forwarded-For': '198.51.100.42' });
+    send(ch.ws, { t: 'join', token: 'chA', name: 'C' }); await sleep(100);
+    for (let i = 0; i < 12; i++) send(ch.ws, { t: 'chat', text: 'm' + i });
+    await sleep(200);
+    const sent = ch.ws.msgs.filter(m => m.t === 'chat').length, slow = ch.ws.msgs.filter(m => m.t === 'err' && /Слишком часто/.test(m.m)).length;
+    check('лимит: чат', sent === 8 && slow === 4, { sent, slow });
+    ch.ws.close();
+
+    // Пустой ход не рассылается всей комнате (иначе один игрок нагружает всех)
+    const { a, b } = await room2('amA', 'amB');
+    send(a, { t: 'pick', k: 'ttt' }); await sleep(120);
+    // Счётчик «в сети» рассылается с задержкой до секунды и может прийти в любой момент: в проверке его не учитываем
+    const game = ws => ws.msgs.filter(m => m.t !== 'online');
+    const before = game(a).length;
+    for (let i = 0; i < 5; i++) send(b, { t: 'cell', i: 4 }); // не его ход
+    await sleep(150);
+    check('ws: пустые ходы не рассылаются соперникам', game(a).length === before, game(a).slice(before).map(m => m.t));
+    check('ws: автор пустого хода получает состояние', game(b).slice(-1)[0].t === 'state');
+    [a, b].forEach(x => x.close());
+
+    // Токен от сервера — 16 случайных символов
+    const tk = await client();
+    send(tk, { t: 'join', name: 'T' }); await sleep(100);
+    const ident = last(tk, 'ident');
+    check('токен: криптослучайный, 16 символов', ident && /^[A-Za-z0-9_-]{16}$/.test(ident.token), ident);
+    tk.close();
+  }
+
+  // ---------- «Портреты»: рисунки через сеть ----------
+  {
+    const { a, b } = await room2('ptA', 'ptB');
+    send(a, { t: 'pick', k: 'pt' }); await sleep(100);
+    send(a, { t: 'pmode', mode: 'topic' }); await sleep(100);
+    send(a, { t: 'pimg', img: 'data:image/jpeg;base64,PHN2Zz4=' }); await sleep(100);
+    check('рисунок: не JPEG — отказ', /не принят/.test((last(a, 'err') || {}).m) && a.state.g.done[0] === false);
+    const jpeg = 'data:image/jpeg;base64,/9j/' + 'A'.repeat(500000);
+    send(a, { t: 'pimg', img: jpeg }); await sleep(200);
+    check('рисунок: большой JPEG принят', a.state.g.done[0] === true, a.state.g.done);
+    send(a, { t: 'pimg', img: jpeg }); await sleep(150);
+    check('рисунок: второй раз большое сообщение не принимается', a.readyState === 1 && a.state.g.done[1] === false);
+    send(b, { t: 'pimg', img: 'data:image/jpeg;base64,/9j/BBBB' }); await sleep(150);
+    check('рисунок: оба готовы — показываем', a.state.g.phase === 'done' && b.state.g.imgs[0] === jpeg && b.state.g.imgs[1].endsWith('BBBB'));
+    [a, b].forEach(x => x.close());
   }
 
   // ---------- Перезапуск сервера: партия продолжается ----------
