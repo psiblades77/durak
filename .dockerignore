@@ -1,0 +1,14 @@
+# В образ попадают только server.js, src/ и public/ (см. Dockerfile)
+.git
+node_modules
+data
+ios
+test
+docs
+deploy
+*.md
+*.log
+/index.html
+capacitor.config.json
+Dockerfile
+.dockerignore

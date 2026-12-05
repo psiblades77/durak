@@ -292,6 +292,9 @@ function welcome(ws, room, id) {
 
 // Посадить ws на место seat. Прежнее соединение этого места отключается:
 // мёртвое — сразу, живое (та же игра в другой вкладке) — с сообщением 'replaced'
+// Имя для тех, кто его не ввёл (клиент обычно присылает своё, уже на нужном языке)
+const anonName = l => (l === 'en' ? 'Player' : 'Игрок');
+
 function seatPlayer(ws, room, seat, id, name, oldAlive) {
   if (ws.room && (ws.room !== room || ws.spec)) leaveCurrent(ws);
   dropFromQueue(ws);
@@ -390,12 +393,12 @@ function createBotRoom(ws, m) {
   room.ids[BOT_SEAT] = BOT_ID;
   room.names[BOT_SEAT] = 'Бот';
   rooms.set(room.code, room);
-  seatPlayer(ws, room, 0, clean(m.token) || randId(), clean(m.name) || 'Игрок', false);
+  seatPlayer(ws, room, 0, clean(m.token) || randId(), clean(m.name) || anonName(m.lang), false);
 }
 
 function handleMatchmaking(ws, m) {
   const token = clean(m.token) || randId();
-  const name = clean(m.name) || 'Игрок';
+  const name = clean(m.name) || anonName(m.lang);
   leaveCurrent(ws);
   // Убираем из очереди устаревшие (> 45 с) и закрытые соединения, а также себя
   const now = Date.now();
@@ -492,7 +495,7 @@ function handleMessage(ws, m) {
   } else if (room.g) {
     const e = applyMove(room, seat, m);
     if (e) err(ws, e);
-    else scheduleBot(room, 450);
+    else scheduleBot(room, GAMES[room.kind].botReply || 450);
   }
   push(room);
 }

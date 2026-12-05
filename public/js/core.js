@@ -2,7 +2,7 @@
 // Общая инфраструктура: хранилище, настройки, язык, тема, вибрация, звуки, диалоги, соединение.
 // Скрипты подключаются обычными <script defer>: объявления верхнего уровня общие для всех файлов.
 
-const APP_VERSION = '3.0';
+const APP_VERSION = '3.1';
 const $ = id => document.getElementById(id);
 const qsa = (sel, root) => Array.prototype.slice.call((root || document).querySelectorAll(sel));
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -21,29 +21,33 @@ const readJSON = (store, k) => { try { return JSON.parse(store.get(k) || 'null')
 // ---------- Настройки ----------
 const prefs = (() => {
   const p = readJSON(LS, 'twop_prefs') || {};
-  const oldTheme = LS.get('twop_theme'), oldLang = LS.get('twop_lang');
-  const navEn = navigator.language && /^en/i.test(navigator.language);
+  const oldTheme = LS.get('twop_theme');
   return {
     theme: ['auto', 'light', 'dark'].indexOf(p.theme) >= 0 ? p.theme : (oldTheme === 'light' || oldTheme === 'dark' ? oldTheme : 'auto'),
-    lang: p.lang === 'en' || p.lang === 'ru' ? p.lang : (oldLang === 'en' || oldLang === 'ru' ? oldLang : (navEn ? 'en' : 'ru')),
+    // 'auto' — язык определяется по браузеру и часовому поясу (js/lang.js), 'ru' / 'en' — выбран вручную
+    lang: window.TwopLang ? window.TwopLang.pref() : (p.lang === 'en' || p.lang === 'ru' ? p.lang : 'auto'),
     sound: p.sound !== false,
     vib: p.vib !== false,
     durak: p.durak === 'transfer' ? 'transfer' : 'classic'
   };
 })();
-const savePrefs = () => LS.set('twop_prefs', JSON.stringify(prefs));
+// v: 2 — язык хранится как 'auto' | 'ru' | 'en' (раньше сохранялся всегда, даже не выбранный)
+const savePrefs = () => LS.set('twop_prefs', JSON.stringify(Object.assign({ v: 2 }, prefs)));
 
 // ---------- Язык ----------
-let lang = prefs.lang;
+const detectLang = () => (window.TwopLang ? window.TwopLang.detect() : (/^ru/i.test(navigator.language || '') ? 'ru' : 'en'));
+const langFor = p => (p === 'auto' ? detectLang() : p);
+let lang = langFor(prefs.lang);
 const tr = (ru, en) => (lang === 'en' ? en : ru);
 
 const I18N = {
   ru: {
     appTitle: 'Игры для двоих', appShort: 'Игры для двоих',
     lobbyTitle: 'Сыграем?',
-    lobbyDesc: 'Карты, шахматы, слова и рисование. С другом, со случайным соперником или с ботом.',
+    lobbyDesc: 'Карты, шахматы, морской бой, слова и рисование. С другом, со случайным соперником или с ботом.',
+    heroBadge: '10 игр · без регистрации',
     namePh: 'Ваше имя', quickPlay: 'Быстрая игра', quickPlaySub: 'случайный соперник онлайн',
-    soloPlay: 'Игра с ботом', soloPlaySub: 'шахматы, дурак и ещё 5 игр',
+    soloPlay: 'Игра с ботом', soloPlaySub: 'шахматы, дурак и ещё 6 игр',
     friendsTitle: 'С друзьями', createRoom: 'Создать комнату', codePh: 'КОД', joinBtn: 'Войти',
     resumeTitle: 'Незаконченная игра', resumeBtn: 'Вернуться',
     waitText: 'Позовите друга — отправьте ему код или ссылку', shareBtn: 'Пригласить', copyCode: 'Код',
@@ -61,11 +65,12 @@ const I18N = {
     games: {
       chess: ['Шахматы', 'классика 8×8'], durak: ['Дурак', 'подкидной и переводной'], ttt: ['Крестики-нолики', 'три в ряд'],
       c4: ['4 в ряд', 'собери линию'], rps: ['Камень, ножницы, бумага', 'до трёх побед'], memo: ['Мемори', 'найди пары'],
-      wd: ['Wordies', 'слово за 6 попыток'], pk: ['Я иду в поход', 'угадай категорию'], pt: ['Портреты', 'рисуем друг друга']
+      wd: ['Wordies', 'слово за 6 попыток'], bs: ['Морской бой', 'потопи флот соперника'], pk: ['Я иду в поход', 'угадай категорию'],
+      pt: ['Портреты', 'рисуем друг друга']
     },
-    tagBot: 'бот', tagMulti: '2–4', tagDuo: 'вдвоём',
+    tagBot: 'бот', tagMulti: '2–4', tagDuo: 'вдвоём', tagFriends: 'с друзьями',
     leave: 'Выйти', leaveConfirm: 'Выйти из комнаты?', leaveConfirmGame: 'Партия ещё идёт. Выйти из комнаты?', leftRoom: 'Вы вышли из комнаты',
-    yes: 'Да', close: 'Закрыть', settings: 'Настройки', theme: 'Тема', themeAuto: 'Авто', themeLight: 'Светлая', themeDark: 'Тёмная',
+    yes: 'Да', close: 'Закрыть', settings: 'Настройки', theme: 'Тема', themeAuto: 'Авто', langAuto: 'Авто', themeLight: 'Светлая', themeDark: 'Тёмная',
     language: 'Язык', sound: 'Звуки', vibration: 'Вибрация', more: 'Ещё', chat: 'Чат', send: 'Отправить',
     playerLeft: n => `${n || 'Игрок'} вышел из комнаты`, roomGone: 'Комната больше не существует',
     replaced: 'Игра открыта в другой вкладке или на другом устройстве',
@@ -78,6 +83,7 @@ const I18N = {
     host: 'Хост', waitingPlayer: 'Ждём игрока…', optionalSeat: 'Свободное место', resignedYou: 'Вы сдались', resignedOpp: n => `${n} сдался`,
     yourScore: 'Счёт',
     gamesTitle: 'Игры', privacy: 'Политика конфиденциальности', adLabel: 'Реклама',
+    gamesHint: 'нажмите для правил', howToPlay: 'Как играть', rulesAll: 'Правила игр',
     gamesAbout: {
       durak: 'Подкидной или переводной, на 2–4 игроков. Бот играет в обе версии.',
       chess: 'Полные правила: рокировка, взятие на проходе, превращение пешки, предложение ничьей.',
@@ -85,6 +91,7 @@ const I18N = {
       c4: 'Бросайте фишки и соберите четыре в ряд раньше соперника.',
       memo: 'Открывайте по две карточки и находите пары. Кто запомнит больше?',
       wd: 'Один загадывает слово, другой отгадывает его за шесть попыток.',
+      bs: 'Расставьте флот на поле 10×10 и потопите корабли соперника первым.',
       rps: 'Камень, ножницы, бумага — до трёх побед.',
       pk: 'Угадайте тайное правило: что можно взять с собой в поход. На 2–4 игроков.',
       pt: 'Нарисуйте портреты друг друга или картинку на общую тему.'
@@ -93,9 +100,10 @@ const I18N = {
   en: {
     appTitle: 'Two Player Games', appShort: 'Two Player Games',
     lobbyTitle: 'Let’s play?',
-    lobbyDesc: 'Cards, chess, words and drawing. With a friend, a random opponent or a bot.',
+    lobbyDesc: 'Cards, chess, sea battle, words and drawing. With a friend, a random opponent or a bot.',
+    heroBadge: '10 games · no sign-up',
     namePh: 'Your name', quickPlay: 'Quick match', quickPlaySub: 'random opponent online',
-    soloPlay: 'Play a bot', soloPlaySub: 'chess, durak and 5 more games',
+    soloPlay: 'Play a bot', soloPlaySub: 'chess, durak and 6 more games',
     friendsTitle: 'With friends', createRoom: 'Create room', codePh: 'CODE', joinBtn: 'Join',
     resumeTitle: 'Unfinished game', resumeBtn: 'Return',
     waitText: 'Invite a friend — send them the code or link', shareBtn: 'Invite', copyCode: 'Code',
@@ -113,11 +121,12 @@ const I18N = {
     games: {
       chess: ['Chess', 'classic 8×8'], durak: ['Durak', 'classic & transfer'], ttt: ['Tic-Tac-Toe', 'three in a row'],
       c4: ['Connect 4', 'make a line'], rps: ['Rock Paper Scissors', 'first to three'], memo: ['Memory', 'find the pairs'],
-      wd: ['Wordies', 'a word in 6 tries'], pk: ['Camping Trip', 'guess the category'], pt: ['Portraits', 'draw each other']
+      wd: ['Wordies', 'a word in 6 tries'], bs: ['Sea Battle', 'sink the enemy fleet'], pk: ['Camping Trip', 'guess the category'],
+      pt: ['Portraits', 'draw each other']
     },
-    tagBot: 'bot', tagMulti: '2–4', tagDuo: 'duo',
+    tagBot: 'bot', tagMulti: '2–4', tagDuo: '2 players', tagFriends: 'with friends',
     leave: 'Leave', leaveConfirm: 'Leave the room?', leaveConfirmGame: 'The game is still on. Leave the room?', leftRoom: 'You left the room',
-    yes: 'Yes', close: 'Close', settings: 'Settings', theme: 'Theme', themeAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
+    yes: 'Yes', close: 'Close', settings: 'Settings', theme: 'Theme', themeAuto: 'Auto', langAuto: 'Auto', themeLight: 'Light', themeDark: 'Dark',
     language: 'Language', sound: 'Sounds', vibration: 'Haptics', more: 'More', chat: 'Chat', send: 'Send',
     playerLeft: n => `${n || 'A player'} left the room`, roomGone: 'This room no longer exists',
     replaced: 'The game was opened in another tab or device',
@@ -130,6 +139,7 @@ const I18N = {
     host: 'Host', waitingPlayer: 'Waiting for a player…', optionalSeat: 'Free seat', resignedYou: 'You resigned', resignedOpp: n => `${n} resigned`,
     yourScore: 'Score',
     gamesTitle: 'Games', privacy: 'Privacy policy', adLabel: 'Advertisements',
+    gamesHint: 'tap for rules', howToPlay: 'How to play', rulesAll: 'Game rules',
     gamesAbout: {
       durak: 'Classic or transfer Durak for 2–4 players. The bot plays both.',
       chess: 'Full rules: castling, en passant, promotion and draw offers.',
@@ -137,6 +147,7 @@ const I18N = {
       c4: 'Drop discs and line up four before your opponent does.',
       memo: 'Flip two cards at a time and find the pairs. Who remembers more?',
       wd: 'One player picks a word, the other has six tries to guess it.',
+      bs: 'Place your fleet on a 10×10 grid and sink the enemy ships first.',
       rps: 'Rock, paper, scissors — first to three wins.',
       pk: 'Guess the secret rule for what you can take camping. 2–4 players.',
       pt: 'Draw each other’s portraits or a picture on a shared topic.'
@@ -158,7 +169,8 @@ const ERR_EN = {
   'Вы уже берете карты': 'You are already taking the cards', 'Нечего отбивать': 'Nothing to beat',
   'Слово: 3–15 символов, только буквы и пробелы': 'Word: 3–15 characters, letters and spaces only', 'Только буквы и пробелы': 'Letters and spaces only',
   'Введите категорию': 'Enter a category', 'Введите предмет': 'Enter an item', 'Введите догадку': 'Enter your guess',
-  'В комнате нет мест': 'The room is full', 'Сейчас нельзя занять место': 'You can’t take a seat right now'
+  'В комнате нет мест': 'The room is full', 'Сейчас нельзя занять место': 'You can’t take a seat right now',
+  'Сюда корабль не встанет': 'The ship doesn’t fit here'
 };
 function errText(m) {
   if (lang !== 'en') return m === 'Вы уже берете карты' ? 'Вы уже берёте карты' : m;
@@ -169,6 +181,16 @@ function errText(m) {
 
 function applyLanguage() {
   document.documentElement.lang = lang;
+  document.documentElement.setAttribute('data-lang', lang);
+  document.documentElement.classList.add('i18n');
+  // Название на домашнем экране и манифест установки — на языке интерфейса
+  const appTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+  if (appTitle) appTitle.content = T('appShort');
+  const mf = document.querySelector('link[rel="manifest"]');
+  if (mf) {
+    if (!mf.dataset.ru) mf.dataset.ru = mf.getAttribute('href'); // с ?v= от сервера
+    mf.setAttribute('href', lang === 'en' ? 'manifest.en.webmanifest' : mf.dataset.ru);
+  }
   document.title = T('appTitle');
   qsa('[data-i18n]').forEach(el => { const v = T(el.getAttribute('data-i18n')); if (typeof v === 'string') el.textContent = v; });
   qsa('[data-i18n-ph]').forEach(el => { el.placeholder = T(el.getAttribute('data-i18n-ph')); });
@@ -251,7 +273,9 @@ const sfx = (() => {
     lose: (c, t) => [392, 330, 262].forEach((f, i) => tone(c, f, t + i * 0.12, 0.25, 'sine', 0.06)),
     draw: (c, t) => { tone(c, 523, t, 0.2, 'sine', 0.05); tone(c, 523, t + 0.16, 0.2, 'sine', 0.05); },
     notify: (c, t) => { tone(c, 988, t, 0.08, 'sine', 0.04); tone(c, 1319, t + 0.07, 0.12, 'sine', 0.035); },
-    error: (c, t) => tone(c, 196, t, 0.16, 'square', 0.025, 150)
+    error: (c, t) => tone(c, 196, t, 0.16, 'square', 0.025, 150),
+    splash: (c, t) => { tone(c, 900, t, 0.16, 'sine', 0.03, 260); tone(c, 1500, t + 0.03, 0.08, 'triangle', 0.012, 600); },
+    boom: (c, t) => { tone(c, 150, t, 0.32, 'sine', 0.11, 45); tone(c, 420, t, 0.08, 'square', 0.02, 90); }
   };
   return {
     play(name) {
@@ -273,7 +297,7 @@ function toast(text, kind) {
 }
 
 // ---------- Модальные листы ----------
-const MODALS = ['askSheet', 'settingsSheet', 'moreSheet', 'mmSheet'];
+const MODALS = ['askSheet', 'settingsSheet', 'moreSheet', 'mmSheet', 'guideSheet'];
 const syncScrim = () => { $('scrim').hidden = !MODALS.some(id => !$(id).hidden); };
 function showModal(id) { $(id).hidden = false; syncScrim(); }
 function hideModal(id) { $(id).hidden = true; syncScrim(); }

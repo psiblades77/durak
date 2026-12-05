@@ -15,7 +15,8 @@ const an = (key, cls) => { cur.add(key); return P.has(key) ? '' : ' ' + cls; };
 
 const pname = i => (S && S.isBot && i === 1) ? T('botName') : ((S && S.names[i]) || '');
 const isSpec = () => !!(S && S.me < 0);
-const statusLine = (html, mine) => `<div class="status-line${mine ? ' mine' : ''}">${html}</div>`;
+// Текст обёрнут в span: иначе flex-зазор встаёт между <b> и остальным текстом («Отбейтесь , переведите…»)
+const statusLine = (html, mine) => `<div class="status-line${mine ? ' mine' : ''}"><span>${html}</span></div>`;
 const turnLine = (g, my, whose) => {
   if (g.winner !== null) return statusLine(T('gameOver'));
   if (isSpec()) return statusLine(tr('Ходит ', 'Turn: ') + `<b>${esc(pname(whose))}</b>`);
@@ -283,7 +284,7 @@ function wd(g) {
 
   if (g.phase === 'who') {
     if (spec) return `<div class="center-col">${specBanner()}${statusLine(tr('Игроки решают, кто загадывает', 'Players are deciding who sets the word'))}</div>`;
-    return `<div class="center-col narrow"><div class="game-icon big">${icon('g_wd')}</div><h2 class="game-h">Wordies</h2>
+    return `<div class="center-col narrow"><div class="game-icon big" style="--tint:${GAME_TINT.wd}">${icon('g_wd')}</div><h2 class="game-h">Wordies</h2>
       <p class="muted center">${tr('Один загадывает слово или фразу, второй отгадывает за 6 попыток', 'One sets a word or phrase, the other guesses it in 6 tries')}</p>
       <div class="stack"><button class="btn primary block" ${M({ t: 'wsetter', who: 'me' })}>${tr('Я загадываю', 'I’ll set the word')}</button>
       <button class="btn glass block" ${M({ t: 'wsetter', who: 'other' })}>${tr(`Загадывает ${nm(o)}`, `${nm(o)} sets it`)}</button></div></div>`;
@@ -319,11 +320,17 @@ function pk(g) {
   const title = `<p class="pk-title">${tr('Я иду в поход и беру с собой…', 'I’m going camping and I’m taking…')}</p>`;
 
   if (g.phase === 'prep') {
+    // Коротко о правилах прямо на экране подготовки: игра непривычная, а категорию нужно придумать сейчас
+    const how = `<div class="pk-how panel glass"><ol>
+      <li>${tr('Придумайте тайную категорию — правило, по которому вы берёте вещи в поход.', 'Invent a secret category — your rule for what can come camping.')}</li>
+      <li>${tr('По очереди называйте предметы. Тот, у кого спросили, отвечает «Берёт» или «Не берёт».', 'Take turns naming items. The player you ask answers “Can come” or “Can’t”.')}</li>
+      <li>${tr('Кто первым угадает чужую категорию, тот и победил.', 'The first to guess someone’s category wins.')}</li>
+    </ol><button class="btn ghost sm" data-guide="pk">${icon('help')}<span>${tr('Подробные правила', 'Full rules')}</span></button></div>`;
     const list = `<div class="players compact">${active.map(i => `<div class="player">${avatar(pname(i), i, 'sm')}<span class="pname">${nm(i)}${i === me ? ` <small>(${T('you').toLowerCase()})</small>` : ''}</span><span class="tag ${g.ready[i] ? 'ok' : ''}">${g.ready[i] ? tr('готов', 'ready') : tr('думает…', 'thinking…')}</span></div>`).join('')}</div>`;
-    if (spec) return `<div class="center-col narrow">${specBanner()}${title}${list}</div>`;
-    if (g.ready[me]) return `<div class="center-col narrow">${title}${statusLine(tr('Ваша категория: ', 'Your category: ') + `<b>${q(g.mine)}</b>`)}${list}</div>`;
+    if (spec) return `<div class="center-col narrow">${specBanner()}${title}${how}${list}</div>`;
+    if (g.ready[me]) return `<div class="center-col narrow">${title}${statusLine(tr('Ваша категория: ', 'Your category: ') + `<b>${q(g.mine)}</b>`)}${list}${how}</div>`;
     return `<div class="center-col narrow">${title}${form('cIn', 'cat', tr('Придумайте категорию', 'Think of a category'), tr('Готово', 'Done'))}
-      <p class="hint">${tr('Например: всё красное · на букву К · съедобное. Соперники узнают её только в конце.', 'E.g. red things · starts with K · edible. Others see it only at the end.')}</p>${list}</div>`;
+      <p class="hint">${tr('Например: всё красное · на букву К · съедобное. Соперники узнают её только в конце.', 'E.g. red things · starts with K · edible. Others see it only at the end.')}</p>${list}${how}</div>`;
   }
 
   const log = g.log.map(e => {
@@ -366,6 +373,107 @@ function pk(g) {
   }
   const giveup = g.phase === 'play' && !spec ? `<button class="btn ghost sm" ${M({ t: 'giveup' })}>${icon('flag')}<span>${tr('Закончить и раскрыть категории', 'End & reveal categories')}</span></button>` : '';
   return `<div class="pk">${specBanner()}${mine}<div class="log" id="chat">${log}</div><div class="act panel glass">${act}</div>${giveup}</div>`;
+}
+
+// ======================= Морской бой =======================
+// В русской традиции столбцы подписывают «А–К» без «Й»
+const BS_COLS = { ru: 'АБВГДЕЖЗИК', en: 'ABCDEFGHIJ' };
+let bsSel = null; // корабль, выбранный при расстановке (индекс во флоте)
+
+const bsCellsOf = s => Array.from({ length: s.n }, (_, k) => (s.r + (s.v ? k : 0)) * 10 + s.c + (s.v ? 0 : k));
+// Та же проверка, что на сервере: корабль на поле и не касается других даже углом
+function bsFits(ships, s, skip) {
+  const er = s.r + (s.v ? s.n - 1 : 0), ec = s.c + (s.v ? 0 : s.n - 1);
+  if (s.r < 0 || s.c < 0 || er > 9 || ec > 9) return false;
+  return ships.every(o => o.k === skip || er < o.r - 1 || s.r > o.r + (o.v ? o.n - 1 : 0) + 1 || ec < o.c - 1 || s.c > o.c + (o.v ? 0 : o.n - 1) + 1);
+}
+const bsCoord = i => BS_COLS[lang][i % 10] + ((i / 10 | 0) + 1);
+
+// Поле 10×10 с подписями. o: { id, shoot — можно стрелять, place — расстановка, last — клетка последнего выстрела }
+function bsGrid(b, o) {
+  const shipOf = Array(100).fill(null);
+  b.ships.forEach(s => bsCellsOf(s).forEach((i, k) => { shipOf[i] = { s, k }; }));
+  let h = '<i class="bl"></i>' + BS_COLS[lang].split('').map(ch => `<i class="bl">${ch}</i>`).join('');
+  for (let r = 0; r < 10; r++) {
+    h += `<i class="bl">${r + 1}</i>`;
+    for (let c = 0; c < 10; c++) {
+      const i = r * 10 + c, sh = b.shots[i], x = shipOf[i];
+      let cls = 'bc';
+      if (x) cls += ` ship ${x.s.v ? 'sv' : 'sh'}${x.k === 0 ? ' s0' : ''}${x.k === x.s.n - 1 ? ' s1' : ''}${x.s.sunk ? ' sunk' : ''}${o.place && x.s.k === bsSel ? ' sel' : ''}`;
+      if (sh) cls += [' ', ' miss', ' hit', ' near'][sh] + an('b' + o.id + '-' + i, sh === 3 ? 'fade' : 'boom');
+      if (o.last === i) cls += ' last';
+      const label = bsCoord(i);
+      if (o.shoot && !sh) h += `<button class="${cls} can" ${M({ t: 'bs_shot', i })} aria-label="${label}"></button>`;
+      else if (o.place) h += `<button class="${cls}" ${x ? `data-bss="${x.s.k}"` : `data-bsc="${i}"`} aria-label="${label}"></button>`;
+      else h += `<i class="${cls}"></i>`;
+    }
+  }
+  return `<div class="bs-board glass${o.small ? ' small' : ''}${o.shoot ? ' aim' : ''}">${h}</div>`;
+}
+
+// Оставшиеся корабли: полоска на каждый, потопленные погашены
+function bsFleet(fleet, alive) {
+  const left = {};
+  alive.forEach(n => { left[n] = (left[n] || 0) + 1; });
+  return `<div class="bs-fleet">${fleet.map(n => {
+    const ok = left[n] > 0;
+    if (ok) left[n]--;
+    return `<i class="fs${ok ? '' : ' dead'}">${'<b></b>'.repeat(n)}</i>`;
+  }).join('')}</div>`;
+}
+
+function bs(g) {
+  const me = S.me, spec = me < 0, nm = i => esc(pname(i));
+  const meS = spec ? 0 : me, opp = 1 - meS;
+  const lastOn = owner => g.last && g.last.by === 1 - owner ? g.last.i : null;
+
+  if (g.phase === 'place') {
+    if (spec) {
+      return `<div class="center-col">${specBanner()}${statusLine(tr('Игроки расставляют корабли…', 'Players are placing their ships…'))}</div>`;
+    }
+    const mine = g.boards[me], ready = g.ready[me], oppReady = g.ready[opp];
+    const oppTag = `<div class="player bs-opp">${avatar(pname(opp), opp, 'sm')}<span class="pname">${nm(opp)}</span><span class="tag ${oppReady ? 'ok' : ''}">${oppReady ? tr('готов', 'ready') : tr('расставляет…', 'placing…')}</span></div>`;
+    if (ready) {
+      return `<div class="center-col bs">${statusLine(tr(`Флот готов. Ждём, пока ${nm(opp)} расставит корабли…`, `Fleet ready. Waiting for ${nm(opp)}…`))}${bsGrid(mine, { id: 'm' })}${oppTag}</div>`;
+    }
+    if (bsSel !== null && !mine.ships.some(s => s.k === bsSel)) bsSel = null;
+    return `<div class="center-col bs">
+      ${statusLine(tr('<b>Расставьте корабли</b>', '<b>Place your ships</b>'), true)}
+      ${bsGrid(mine, { id: 'm', place: true })}
+      <p class="hint center">${bsSel === null ? tr('Нажмите на корабль, а потом на клетку, куда его передвинуть', 'Tap a ship, then tap where to move it') : tr('Нажмите на клетку, чтобы передвинуть корабль, или на сам корабль, чтобы повернуть', 'Tap a cell to move the ship, or the ship itself to rotate it')}</p>
+      <div class="row center gap8">
+        <button class="btn glass sm" data-ui="bsRotate" ${bsSel === null ? 'disabled' : ''}>${icon('rotate')}<span>${tr('Повернуть', 'Rotate')}</span></button>
+        <button class="btn glass sm" ${M({ t: 'bs_shuffle' })}>${icon('shuffle')}<span>${tr('Случайно', 'Shuffle')}</span></button>
+      </div>
+      <button class="btn primary" ${M({ t: 'bs_ready' })}>${icon('check')}<span>${tr('В бой!', 'Ready!')}</span></button>
+      ${oppTag}
+    </div>`;
+  }
+
+  // Бой
+  const my = !spec && g.phase === 'play' && g.turn === me && g.winner === null;
+  const l = g.last;
+  let st;
+  if (g.winner !== null) st = T('gameOver');
+  else if (spec) {
+    st = tr('Стреляет ', 'Firing: ') + `<b>${nm(g.turn)}</b>`;
+    if (l) st += ` · ${bsCoord(l.i)} ${l.res === 'miss' ? tr('мимо', 'miss') : l.res === 'hit' ? tr('попадание', 'hit') : tr('потоплен', 'sunk')}`;
+  } else if (my) {
+    if (l && l.by === me && l.res === 'hit') st = tr(`<b>Попадание!</b> Стреляйте ещё`, `<b>Hit!</b> Fire again`);
+    else if (l && l.by === me && l.res === 'sunk') st = tr(`<b>Корабль потоплен!</b> Стреляйте ещё`, `<b>Ship sunk!</b> Fire again`);
+    else st = (l ? tr('Соперник промахнулся. ', 'Opponent missed. ') : '') + tr('<b>Ваш выстрел</b>', '<b>Your shot</b>');
+  } else {
+    if (l && l.by === me) st = tr(`${bsCoord(l.i)} — мимо. Стреляет ${nm(opp)}…`, `${bsCoord(l.i)} — miss. ${nm(opp)} is firing…`);
+    else if (l && l.res === 'hit') st = tr(`Попадание по вашему кораблю — ${nm(opp)} стреляет ещё…`, `Your ship is hit — ${nm(opp)} fires again…`);
+    else if (l && l.res === 'sunk') st = tr(`Ваш корабль потоплен — ${nm(opp)} стреляет ещё…`, `Your ship is sunk — ${nm(opp)} fires again…`);
+    else st = tr(`Первым стреляет ${nm(opp)}…`, `${nm(opp)} fires first…`);
+  }
+
+  const enemy = g.boards[opp], mine = g.boards[meS];
+  const cap = (seat, text, b) => `<div class="bs-cap"><div class="bs-head">${avatar(pname(seat), seat, 'sm')}<span>${text}</span></div>${bsFleet(g.fleet, b.alive)}</div>`;
+  const big = `<div class="bs-main">${cap(opp, nm(opp), enemy)}${bsGrid(enemy, { id: 'e', shoot: my, last: lastOn(opp) })}</div>`;
+  const small = `<div class="bs-side">${cap(meS, spec ? nm(meS) : tr('Ваш флот', 'Your fleet'), mine)}${bsGrid(mine, { id: 'm', small: !spec, last: lastOn(meS) })}</div>`;
+  return `<div class="center-col bs">${specBanner()}${statusLine(st, my)}<div class="bs-play${spec ? ' even' : ''}">${big}${small}</div></div>`;
 }
 
 // ======================= Портреты =======================
@@ -428,7 +536,7 @@ function pt(g) {
   const theme = g.themes ? g.themes[lang] : g.theme;
   if (g.phase === 'mode') {
     if (spec) return `<div class="center-col">${specBanner()}${statusLine(tr('Игроки выбирают режим', 'Players are choosing a mode'))}</div>`;
-    return `<div class="center-col narrow"><div class="game-icon big">${icon('g_pt')}</div><h2 class="game-h">${I18N[lang].games.pt[0]}</h2>
+    return `<div class="center-col narrow"><div class="game-icon big" style="--tint:${GAME_TINT.pt}">${icon('g_pt')}</div><h2 class="game-h">${I18N[lang].games.pt[0]}</h2>
       <p class="muted center">${tr('Не соревнование: рисуем и смотрим, что получилось', 'Not a contest: draw and compare')}</p>
       <div class="stack"><button class="btn glass xl block" ${M({ t: 'pmode', mode: 'each' })}>${icon('users')}<span class="btn-txt"><b>${tr('Нарисовать друг друга', 'Draw each other')}</b><small>${tr('в случайном стиле: аниме, киберпанк…', 'in a random style: anime, cyberpunk…')}</small></span></button>
       <button class="btn glass xl block" ${M({ t: 'pmode', mode: 'topic' })}>${icon('sparkle')}<span class="btn-txt"><b>${tr('Одна тема на двоих', 'One topic for both')}</b><small>${tr('например, «космический кот»', 'e.g. “space cat”')}</small></span></button></div></div>`;
@@ -446,10 +554,10 @@ function pt(g) {
   return `<div class="center-col pt">${statusLine(task, true)}<div id="cvHost" class="cv-host"></div>
     <div class="tools">${PALETTE.map(c => `<button class="sw${pen.tool === 'pen' && pen.col === c ? ' on' : ''}" style="background:${c}" data-col="${c}" aria-label="${c}"></button>`).join('')}</div>
     <div class="tools">${[3, 6, 12].map(z => `<button class="tool${pen.sz === z && pen.tool === 'pen' ? ' on' : ''}" data-sz="${z}"><i class="dotsz" style="width:${z + 3}px;height:${z + 3}px"></i></button>`).join('')}
-      <button class="tool${pen.tool === 'eraser' ? ' on' : ''}" data-tool="eraser" aria-label="eraser">${icon('eraser')}</button>
-      <button class="tool" data-ui="pundo" aria-label="undo">${icon('undo')}</button>
-      <button class="tool" data-ui="pclear" aria-label="clear">${icon('trash')}</button></div>
+      <button class="tool${pen.tool === 'eraser' ? ' on' : ''}" data-tool="eraser" aria-label="${tr('Ластик', 'Eraser')}">${icon('eraser')}</button>
+      <button class="tool" data-ui="pundo" aria-label="${tr('Отменить', 'Undo')}">${icon('undo')}</button>
+      <button class="tool" data-ui="pclear" aria-label="${tr('Очистить', 'Clear')}">${icon('trash')}</button></div>
     <button data-ui="psubmit" class="btn primary">${icon('check')}<span>${tr('Готово', 'Done')}</span></button></div>`;
 }
 
-const RENDER = { durak, chess, ttt, c4, rps, memo, wd, pk, pt };
+const RENDER = { durak, chess, ttt, c4, rps, memo, wd, bs, pk, pt };

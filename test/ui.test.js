@@ -40,9 +40,15 @@ function startServer() {
   });
 }
 
-async function openPage(browser, w, h, theme, errors, tag) {
+// langs/zone — языки браузера и часовой пояс (по умолчанию русский: сценарии сверяют русские тексты)
+async function openPage(browser, w, h, theme, errors, tag, langs, zone) {
   const ctx = browser.createBrowserContext ? await browser.createBrowserContext() : await browser.createIncognitoBrowserContext();
   const page = await ctx.newPage();
+  await page.evaluateOnNewDocument(l => {
+    Object.defineProperty(navigator, 'languages', { get: () => l, configurable: true });
+    Object.defineProperty(navigator, 'language', { get: () => l[0], configurable: true });
+  }, langs || ['ru-RU', 'ru']);
+  if (page.emulateTimezone) await page.emulateTimezone(zone || 'Europe/Moscow');
   await page.setViewport({ width: w, height: h, deviceScaleFactor: 2, isMobile: w < 900, hasTouch: w < 900 });
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }]);
   page.on('pageerror', e => errors.push(tag + ' pageerror: ' + e.message));
@@ -137,13 +143,30 @@ async function fullScenario(browser, theme, errors) {
   const st = await H.rect(page, '#settingsSheet');
   check(`${T}: настройки на экране`, st.top >= 0 && st.bottom <= h, st);
   await shot(page, `${theme}-${w}-02-settings`);
+  check(`${T}: язык по умолчанию — «Авто»`, (await page.$eval('.seg[data-pref="lang"] button.on', el => el.dataset.v)) === 'auto');
   await page.click('.seg[data-pref="lang"] button[data-v="en"]');
   await sleep(150);
   check(`${T}: язык переключается`, (await page.$eval('#quickPlay b', el => el.textContent)) === 'Quick match');
-  await page.click('.seg[data-pref="lang"] button[data-v="ru"]');
+  await page.click('.seg[data-pref="lang"] button[data-v="auto"]');
+  await sleep(150);
+  check(`${T}: «Авто» возвращает язык браузера`, (await page.$eval('#quickPlay b', el => el.textContent)) === 'Быстрая игра');
   await page.mouse.click(w / 2, 16);
   await sleep(300);
   check(`${T}: настройки закрываются по фону`, !(await H.visible(page, '#settingsSheet')) && !(await H.visible(page, '#scrim')));
+
+  // Правила из списка игр
+  await page.click('.grow-row[data-guide="pk"]');
+  await sleep(450);
+  const gs = await H.rect(page, '#guideSheet');
+  check(`${T}: правила «Похода» открываются из списка`, gs.top >= 0 && gs.bottom <= h && (await page.$eval('#guideTitle', el => el.textContent)) === 'Я иду в поход', gs);
+  check(`${T}: в правилах «Похода» есть пример`, (await page.$eval('#guideBody', el => el.textContent)).includes('Маши'));
+  await shot(page, `${theme}-${w}-02b-guide`);
+  await page.click('#guideTabs [data-guide="bs"]');
+  await sleep(250);
+  check(`${T}: правила переключаются вкладками`, (await page.$eval('#guideTitle', el => el.textContent)) === 'Морской бой');
+  await page.click('[data-ui="guideClose"]');
+  await sleep(250);
+  check(`${T}: правила закрываются`, !(await H.visible(page, '#guideSheet')) && !(await H.visible(page, '#scrim')));
 
   // Поиск соперника
   await page.click('#quickPlay');
@@ -299,6 +322,63 @@ async function fullScenario(browser, theme, errors) {
   check(`${T}: мемори открывает карты`, (await page.$$('.memo-card.open, .memo-card.found')).length >= 2);
   await shot(page, `${theme}-${w}-16-memo-open`);
 
+  // «Поход»: на экране подготовки есть краткие правила и ссылка на подробные
+  check(`${T}: «Поход» — правила на экране подготовки`, await page.evaluate(() => RENDER.pk({ phase: 'prep', ready: [false, false, null, null], mine: null }).indexOf('data-guide="pk"') >= 0));
+
+  // Морской бой: расстановка, поворот, бой
+  await page.evaluate(() => send({ t: 'menu' }));
+  await H.waitState(page, () => S && !S.kind);
+  await page.click('.tile[data-k="bs"]');
+  await H.waitState(page, () => S && S.kind === 'bs' && S.g.phase === 'place');
+  await sleep(400);
+  await layoutChecks(page, T + ' морской бой: расстановка', w, h);
+  await shot(page, `${theme}-${w}-16a-bs-place`);
+  check(`${T}: морской бой — кнопка правил в панели`, await H.visible(page, '#guideBtn'));
+  await page.click('#guideBtn');
+  await sleep(350);
+  check(`${T}: из игры открываются её правила`, (await page.$eval('#guideTitle', el => el.textContent)) === 'Морской бой');
+  await page.keyboard.press('Escape');
+  await sleep(250);
+  // Выбираем однопалубный и двигаем в свободную клетку
+  const moved = await page.evaluate(() => {
+    const ships = S.g.boards[S.me].ships;
+    const one = ships.filter(s => s.n === 1)[0];
+    for (let i = 0; i < 100; i++) {
+      const cand = { n: 1, r: (i / 10) | 0, c: i % 10, v: false };
+      if (bsFits(ships, cand, one.k) && !(cand.r === one.r && cand.c === one.c)) return { k: one.k, i };
+    }
+    return null;
+  });
+  await page.click(`.bc[data-bss="${moved.k}"]`);
+  await sleep(150);
+  check(`${T}: корабль выбирается`, (await page.$$('.bc.ship.sel')).length === 1);
+  await page.click(`.bc[data-bsc="${moved.i}"]`);
+  const movedOk = await H.waitState(page, m => { const s = S.g.boards[S.me].ships.filter(x => x.k === m.k)[0]; return s && s.r * 10 + s.c === m.i; }, moved).then(() => true, () => false);
+  check(`${T}: корабль передвинут`, movedOk, moved);
+  const four = await page.evaluate(() => S.g.boards[S.me].ships.filter(s => s.n === 4)[0]);
+  await page.click(`.bc[data-bss="${four.k}"]`);
+  await sleep(120);
+  await page.click('[data-ui="bsRotate"]');
+  await sleep(500);
+  const four2 = await page.evaluate(k => S.g.boards[S.me].ships.filter(s => s.k === k)[0], four.k);
+  const err = await page.$eval('#toast', el => el.classList.contains('on') ? el.textContent : '');
+  check(`${T}: поворот — повернулся или объяснил, почему нельзя`, four2.v !== four.v || err === 'Сюда корабль не встанет', { four, four2, err });
+  await page.click('button[data-m=\'{"t":"bs_ready"}\']');
+  await H.waitState(page, () => S.g.phase === 'play', null, 8000);
+  await sleep(500);
+  await layoutChecks(page, T + ' морской бой: бой', w, h);
+  const eb = await H.rect(page, '.bs-main .bs-board'), mb = await H.rect(page, '.bs-side .bs-board');
+  check(`${T}: оба поля помещаются без прокрутки`, eb.right <= w && mb.bottom <= h && eb.w >= 280, { eb, mb });
+  for (let n = 0; n < 4; n++) {
+    await H.waitState(page, () => S.g.winner !== null || S.g.turn === S.me, null, 15000);
+    if (await page.evaluate(() => S.g.winner !== null)) break;
+    const before = await page.evaluate(() => S.g.boards[1 - S.me].shots.filter(Boolean).length);
+    await H.tap(page, '.bc.can');
+    await H.waitState(page, b => S.g.boards[1 - S.me].shots.filter(Boolean).length > b, before);
+  }
+  check(`${T}: выстрелы засчитываются`, await page.evaluate(() => S.g.boards[1 - S.me].shots.some(Boolean)));
+  await shot(page, `${theme}-${w}-16b-bs-battle`);
+
   // Чат
   await page.click('#chatBtn');
   await sleep(300);
@@ -390,6 +470,28 @@ async function fullScenario(browser, theme, errors) {
   for (const p of [p2, p3, page]) await p.ctx.close();
 }
 
+// Автоопределение языка: по браузеру и по часовому поясу; англоязычный гость сразу видит английский
+async function langScenario(browser, errors) {
+  const T = 'язык';
+  const en = await openPage(browser, 390, 844, 'dark', errors, T + ' en', ['en-US', 'en'], 'America/New_York');
+  check(`${T}: английский браузер → английский интерфейс`, (await en.$eval('#quickPlay b', el => el.textContent)) === 'Quick match' && (await en.evaluate(() => document.documentElement.lang)) === 'en');
+  check(`${T}: страница видна после перевода`, await en.evaluate(() => getComputedStyle(document.body).visibility === 'visible'));
+  check(`${T}: английский манифест`, (await en.$eval('link[rel="manifest"]', el => el.getAttribute('href'))) === 'manifest.en.webmanifest');
+  await en.click('[data-ui="settings"]');
+  await sleep(300);
+  check(`${T}: в настройках выбрано «Auto»`, (await en.$eval('.seg[data-pref="lang"] button.on', el => el.textContent)) === 'Auto');
+  await en.ctx.close();
+  const tz = await openPage(browser, 390, 844, 'dark', errors, T + ' tz', ['fr-FR', 'fr'], 'Asia/Almaty');
+  check(`${T}: французский браузер в Алматы → русский`, (await tz.$eval('#quickPlay b', el => el.textContent)) === 'Быстрая игра');
+  await tz.ctx.close();
+  const de = await openPage(browser, 390, 844, 'dark', errors, T + ' de', ['de-DE', 'de'], 'Europe/Berlin');
+  check(`${T}: немецкий браузер в Берлине → английский`, (await de.$eval('#quickPlay b', el => el.textContent)) === 'Quick match');
+  // Политика конфиденциальности — на том же языке
+  await de.goto(BASE + 'privacy.html', { waitUntil: 'load' });
+  check(`${T}: политика на английском`, await de.evaluate(() => document.documentElement.getAttribute('data-lang') === 'en' && !!document.querySelector('article[lang="en"]').offsetHeight && !document.querySelector('article[lang="ru"]').offsetHeight));
+  await de.ctx.close();
+}
+
 async function sweep(browser, w, h, theme, errors) {
   const T = `${w}x${h} ${theme}`;
   const page = await openPage(browser, w, h, theme, errors, T);
@@ -401,7 +503,7 @@ async function sweep(browser, w, h, theme, errors) {
   await sleep(350);
   await layoutChecks(page, T + ' меню', w, h);
   await shot(page, `${theme}-${w}x${h}-menu`);
-  for (const [k, opts] of [['durak', { transfer: true }], ['chess'], ['ttt'], ['c4'], ['memo'], ['wd'], ['rps']]) {
+  for (const [k, opts] of [['durak', { transfer: true }], ['chess'], ['bs'], ['ttt'], ['c4'], ['memo'], ['wd'], ['rps']]) {
     if (k !== 'durak') { await page.evaluate(() => send({ t: 'menu' })); await H.waitState(page, () => S && !S.kind); }
     await botGame(page, k, opts);
     await layoutChecks(page, `${T} ${k}`, w, h);
@@ -416,6 +518,17 @@ async function sweep(browser, w, h, theme, errors) {
       check(`${T}: доска в экране`, b.bottom <= h + 1 && b.right <= w + 1 && b.w >= 200, b);
       const ga = await H.rect(page, '.game-actions');
       check(`${T}: кнопки «Ничья/Сдаться» в экране`, ga.bottom <= h + 1 && ga.right <= w + 1, ga);
+    }
+    if (k === 'bs') {
+      await shot(page, `${theme}-${w}x${h}-bs-place`);
+      await page.evaluate(() => send({ t: 'bs_ready' }));
+      await H.waitState(page, () => S.g.phase === 'play', null, 8000);
+      await sleep(500);
+      await layoutChecks(page, `${T} bs: бой`, w, h);
+      const eb = await H.rect(page, '.bs-main .bs-board'), mb = await H.rect(page, '.bs-side .bs-board');
+      check(`${T}: поля морского боя в ширину экрана`, eb.right <= w + 1 && mb.right <= w + 1 && eb.w >= 200, { eb, mb });
+      // На маленьком 320×568 своё поле можно докрутить, на остальных экранах оба поля видны целиком
+      if (w > 320) check(`${T}: поля морского боя в высоту экрана`, eb.bottom <= h + 1 && mb.bottom <= h + 1, { eb, mb });
     }
     await shot(page, `${theme}-${w}x${h}-${k}`);
   }
@@ -438,6 +551,7 @@ async function sweep(browser, w, h, theme, errors) {
   const browser = await puppeteer.launch({ executablePath: exe, headless: true, args: ['--no-first-run', '--no-default-browser-check', '--disable-extensions', '--autoplay-policy=no-user-gesture-required'] });
   const errors = [];
   try {
+    await langScenario(browser, errors);
     for (const theme of THEMES) {
       if (SIZES.some(s => s.join('x') === FULL)) await fullScenario(browser, theme, errors);
       for (const [w, h] of SIZES) if (`${w}x${h}` !== FULL) await sweep(browser, w, h, theme, errors);

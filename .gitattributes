@@ -1,0 +1,7 @@
+# Файлы для Linux-сервера всегда с LF, даже если их собирают из копии на Windows
+Dockerfile text eol=lf
+Procfile text eol=lf
+.nvmrc text eol=lf
+.dockerignore text eol=lf
+deploy/* text eol=lf
+*.sh text eol=lf

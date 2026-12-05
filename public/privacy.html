@@ -7,16 +7,17 @@
 <meta name="description" content="Какие данные использует сайт «Игры для двоих» и как работает реклама Google.">
 <meta name="color-scheme" content="dark light">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<script src="js/lang.js"></script>
 <script>
 (function () {
-  var t = 'auto', l = '';
+  var t = 'auto';
   try {
     var p = JSON.parse(localStorage.getItem('twop_prefs') || '{}') || {};
     t = p.theme || 'auto';
-    l = p.lang || '';
   } catch (e) {}
   if (t !== 'light' && t !== 'dark') t = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-  if (l !== 'ru' && l !== 'en') l = /^ru|^uk|^be|^kk/i.test(navigator.language || '') ? 'ru' : 'en';
+  // Язык — как в приложении: выбранный в настройках, иначе по браузеру и часовому поясу (js/lang.js)
+  var l = window.TwopLang ? window.TwopLang.current() : (/^ru/i.test(navigator.language || '') ? 'ru' : 'en');
   document.documentElement.setAttribute('data-theme', t);
   document.documentElement.setAttribute('data-lang', l);
   document.documentElement.lang = l;
@@ -59,6 +60,7 @@
 
     <h2>Что хранится на вашем устройстве</h2>
     <p>В хранилище браузера (localStorage) лежат: имя, которое вы ввели; случайный идентификатор игрока, чтобы вернуть вас в комнату после обрыва связи; код последней комнаты; настройки темы, языка, звука и вибрации. Сам сайт не ставит файлы cookie. Эти данные можно удалить в настройках браузера.</p>
+    <p>Язык интерфейса по умолчанию выбирается прямо на устройстве — по языку браузера и часовому поясу. Эти сведения никуда не отправляются.</p>
 
     <h2>Что получает сервер</h2>
     <p>Во время игры сервер получает ваше имя, идентификатор игрока, ходы, сообщения чата и рисунки из игры «Портреты». Они нужны, чтобы показывать их другим участникам комнаты. Комната вместе с чатом удаляется через 10 минут после того, как все из неё вышли, или после 3 часов бездействия. Сервер не записывает IP-адреса; хостинг-провайдер может вести технические журналы подключений.</p>
@@ -84,6 +86,7 @@
 
     <h2>Stored on your device</h2>
     <p>The browser’s local storage keeps the name you entered, a random player ID used to bring you back to your room after a disconnect, the code of your last room, and your theme, language, sound and haptics settings. The site itself sets no cookies. You can clear this data in your browser settings.</p>
+    <p>The default interface language is chosen on your device from your browser language and time zone. This information is not sent anywhere.</p>
 
     <h2>What the server receives</h2>
     <p>During a game the server receives your name, player ID, moves, chat messages and drawings from Portraits, so that other players in the room can see them. A room and its chat are deleted 10 minutes after everyone leaves, or after 3 hours of inactivity. The server does not record IP addresses; the hosting provider may keep technical connection logs.</p>

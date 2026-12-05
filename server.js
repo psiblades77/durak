@@ -4,13 +4,17 @@
 // src/http.js (раздача файлов), src/persist.js (сохранение комнат между перезапусками).
 const http = require('http'), path = require('path');
 const { WebSocketServer } = require('ws');
-const { handler } = require('./src/http');
+const { handler, warm } = require('./src/http');
 const R = require('./src/rooms');
 const persist = require('./src/persist');
 
 const HEARTBEAT_MS = 25e3; // пинг соединений: находит «мёртвые» сокеты и не даёт прокси рвать простаивающие
 
-const srv = http.createServer(handler(path.join(__dirname, 'public')));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const srv = http.createServer(handler(PUBLIC_DIR));
+// За балансировщиком/прокси: keep-alive дольше их простоя (обычно 60 с), иначе изредка бывают 502
+srv.keepAliveTimeout = 65e3;
+srv.headersTimeout = 66e3;
 // Ограничение размера сообщения: рисунок в «Портретах» до ~1.5 МБ
 const wss = new WebSocketServer({ server: srv, maxPayload: 2 * 1024 * 1024 });
 wss.on('error', e => console.error('[wss] error:', e.message));
@@ -97,7 +101,13 @@ function shutdown(sig) {
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
-const PORT = process.env.PORT || 3000;
-srv.listen(PORT, () => console.log('Игры: http://localhost:' + PORT));
+// PORT задаёт хостинг; HOST — если нужно слушать только один интерфейс (например, 127.0.0.1 за nginx)
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || undefined;
+srv.listen(PORT, HOST, () => {
+  console.log('Игры: http://localhost:' + PORT + (HOST ? ` (слушаю ${HOST})` : ''));
+  const t = Date.now();
+  warm(PUBLIC_DIR, n => console.log(`Статика готова: ${n} файлов сжато за ${Date.now() - t} мс`));
+});
 
 module.exports = { srv, wss };

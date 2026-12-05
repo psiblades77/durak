@@ -158,6 +158,8 @@
 /* ---------- База ---------- */
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* Англоязычным гостям не показываем русский текст разметки, пока core.js не перевёл страницу (lang.js снимет запрет сам через 3 с) */
+html[data-lang="en"]:not(.i18n) body { visibility: hidden; }
 html { height: 100%; background: var(--bg); -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
@@ -442,6 +444,12 @@ input:focus { border-color: var(--acc); box-shadow: var(--well-sh), 0 0 0 4px va
 .hero { padding: 26px 4px 8px; }
 .hero h1 { font-size: clamp(34px, 10vw, 46px); line-height: 1.02; font-weight: 750; }
 .hero p { margin-top: 10px; font-size: 16px; color: var(--fg-2); max-width: 30em; }
+/* Плашка над заголовком: стопка значков игр и «10 игр · без регистрации» */
+.hero-badge { display: inline-flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 4px 12px 4px 5px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--fg-2); background: var(--glass-bg); border: 1px solid var(--edge); box-shadow: var(--glass-sh-sm); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+.chip-stack { display: inline-flex; }
+.chip-stack .gchip { width: 24px; height: 24px; margin: 0; border-radius: 8px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 0 0 2px var(--bg); }
+.chip-stack .gchip + .gchip { margin-left: -6px; }
+.chip-stack .gchip svg.i { width: 13px; height: 13px; stroke-width: 2; }
 
 .panel { position: relative; border-radius: var(--r-lg); padding: 14px; }
 .card-head { display: flex; align-items: center; gap: 8px; margin: 2px 4px 12px; color: var(--fg-2); font-size: 14px; }
@@ -464,10 +472,17 @@ input:focus { border-color: var(--acc); box-shadow: var(--well-sh), 0 0 0 4px va
 .resume-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .resume-txt span { font-size: 13px; color: var(--fg-2); }
 
-/* Список игр: только для чтения, это не кнопки */
+/* Список игр: строка открывает правила игры */
 .games-list { padding-bottom: 8px; }
 .glist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; padding: 0; list-style: none; }
-.glist li { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 7px 4px; }
+.glist li { min-width: 0; }
+.grow-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-width: 0; padding: 7px 8px 7px 4px; border-radius: var(--r-md); text-align: left; transition: background-color .15s; }
+.grow-row:active { background: var(--glass-hover); }
+@media (hover: hover) and (pointer: fine) { .grow-row:hover { background: var(--glass-hover); } }
+.grow-row:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.grow-row .gtxt { flex: 1; }
+svg.i.ghelp { width: 18px; height: 18px; margin-top: 11px; color: var(--fg-3); }
+.card-note { margin-left: auto; font-size: 12px; color: var(--fg-3); white-space: nowrap; }
 .gchip { width: 36px; height: 36px; margin-top: 2px; border-radius: 11px; }
 .gchip svg.i { width: 19px; height: 19px; }
 .gtxt { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
@@ -477,7 +492,7 @@ input:focus { border-color: var(--acc); box-shadow: var(--well-sh), 0 0 0 4px va
 /* Реклама: блок свёрнут, пока объявление не загрузилось (ширина нужна AdSense сразу, поэтому не display: none).
    Отрицательный отступ гасит промежуток flex-колонки у пустого блока */
 .ad-slot { height: 0; overflow: hidden; margin-top: -14px; }
-.ad-slot.filled { height: auto; overflow: visible; margin: 14px 0 10px; }
+.ad-slot.filled { height: auto; overflow: visible; margin: 34px 0 10px; }
 .ad-label { display: block; margin: 0 6px 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); }
 .ad-box { overflow: hidden; min-height: 50px; border-radius: var(--r-md); background: var(--well); border: 1px solid var(--line); }
 
@@ -560,7 +575,7 @@ input:focus { border-color: var(--acc); box-shadow: var(--well-sh), 0 0 0 4px va
 .spec-pill svg.i { width: 15px; height: 15px; }
 .you-are { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--fg-3); }
 .game-actions { display: flex; justify-content: center; gap: 6px; }
-.game-icon.big { display: inline-flex; width: 64px; height: 64px; align-items: center; justify-content: center; border-radius: 22px; color: #fff; background: var(--acc-grad); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 12px 26px -12px var(--acc-glow); }
+.game-icon.big { display: inline-flex; width: 64px; height: 64px; align-items: center; justify-content: center; border-radius: 22px; color: #fff; background: linear-gradient(160deg, rgba(255, 255, 255, .4), rgba(255, 255, 255, 0) 55%), var(--tint, var(--acc-1)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 -1px 0 rgba(0, 0, 0, .1), 0 14px 28px -12px var(--tint, var(--acc-glow)); }
 .game-icon.big svg.i { width: 34px; height: 34px; stroke-width: 1.6; }
 .game-h { font-size: 24px; font-weight: 750; }
 .check-tag { color: var(--bad); font-weight: 700; }
@@ -598,8 +613,10 @@ input:focus { border-color: var(--acc); box-shadow: var(--well-sh), 0 0 0 4px va
 .trump-pill.red svg.suit { color: var(--card-red); }
 .variant-pill span { font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; }
 
-.table { flex: 1; display: grid; grid-template-columns: repeat(3, calc(var(--w) * 1.42)); justify-content: center; align-content: center; gap: 10px 12px; min-height: calc(var(--w) * 3.1); }
-.table-empty { grid-column: 1 / -1; align-self: center; text-align: center; color: var(--fg-3); font-size: 13px; }
+/* Пары карт по центру стола: одна карта — посередине, до трёх в ряд на телефоне */
+.table { flex: 1; display: flex; flex-wrap: wrap; justify-content: center; align-content: center; gap: 10px 12px; min-height: calc(var(--w) * 3.1); max-width: calc(var(--w) * 1.42 * 3 + 40px); margin: 0 auto; width: 100%; }
+.table > .pair { flex: none; width: calc(var(--w) * 1.42); }
+.table-empty { align-self: center; width: 100%; text-align: center; color: var(--fg-3); font-size: 13px; }
 .pair { position: relative; height: calc(var(--w) * 1.62); }
 .pair .card.def { position: absolute; left: calc(var(--w) * .36); top: calc(var(--w) * .2); box-shadow: -6px 6px 16px rgba(0, 0, 0, .28); }
 
@@ -940,6 +957,127 @@ input:focus { border-color: var(--acc); box-shadow: var(--well-sh), 0 0 0 4px va
 @keyframes drop { from { opacity: .3; transform: translateY(calc((var(--r) + 1) * (var(--ds) + 12px) * -1)); } }
 @keyframes flip { from { transform: rotateY(90deg); opacity: 0; } }
 
+/* Конфетти при победе (app.js → confetti) */
+.confetti { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 60; overflow: hidden; pointer-events: none; }
+.confetti i { position: absolute; top: -14px; width: 8px; height: 13px; border-radius: 2px; opacity: 0; animation: confetti 2.2s cubic-bezier(.22, .62, .4, 1) forwards; }
+@keyframes confetti { 0% { opacity: 1; transform: translate(0, 0) rotate(0deg); } 85% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--dx), 104vh) rotate(var(--rot)); } }
+
+/* Мягкое появление экранов: анимация запускается, когда у экрана снимается hidden */
+@media (prefers-reduced-motion: no-preference) {
+  .lobby, #wait, #menu, #board { animation: screenIn .32s var(--ease) both; }
+}
+@keyframes screenIn { from { opacity: 0; transform: translateY(10px); } }
+
+/* ---------- Морской бой ----------
+   Клетка --cs подбирается под ширину и высоту экрана: на телефоне в портрете оба поля помещаются без прокрутки.
+   Своё поле во время боя — уменьшенное (--cs2) */
+[data-theme="dark"] .bs { --sea: rgba(90, 170, 255, .11); --sea-hi: rgba(90, 170, 255, .2); --ship: #8592b4; --hitc: #ff5a64; }
+[data-theme="light"] .bs { --sea: rgba(40, 120, 230, .085); --sea-hi: rgba(40, 120, 230, .16); --ship: #5e6b8f; --hitc: #e5383f; }
+.bs {
+  --cs: clamp(14px, min(calc((100vw - 92px) / 10), calc((var(--app-h) - 300px - var(--sat) - var(--sab)) / 15)), 46px);
+  --cs2: max(12px, calc(var(--cs) * .52));
+  gap: 12px;
+}
+.bs-play { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; }
+.bs-main, .bs-side { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.bs-side { flex-direction: row-reverse; align-items: center; gap: 12px; }
+.bs-side .bs-cap { flex-direction: column; align-items: flex-start; width: auto; }
+.bs-cap { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 0 4px; }
+.bs-head { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; font-size: 14px; }
+.bs-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bs-fleet { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; max-width: 168px; }
+.bs-main .bs-fleet, .bs-play.even .bs-fleet { flex: none; max-width: none; justify-content: flex-end; }
+.bs-fleet .fs { display: inline-flex; gap: 2px; font-style: normal; }
+.bs-fleet .fs b { width: 7px; height: 7px; border-radius: 2px; background: var(--ship); }
+.bs-fleet .fs.dead b { background: var(--fg-3); opacity: .35; }
+
+.bs-board {
+  --c: var(--cs);
+  --lb: 16px;
+  display: grid;
+  grid-template-columns: var(--lb) repeat(10, var(--c));
+  grid-template-rows: var(--lb);
+  grid-auto-rows: var(--c);
+  gap: 2px;
+  padding: 6px 8px 8px 4px;
+  border-radius: 18px;
+  transition: box-shadow .25s;
+}
+.bs-board.small { --c: var(--cs2); --lb: 11px; gap: 1px; padding: 4px 6px 6px 2px; border-radius: 12px; }
+.bs-board.aim { box-shadow: var(--glass-sh), 0 0 0 2px var(--acc-soft), 0 0 26px -6px var(--acc-glow); }
+.bs-board .bl { display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 10px; font-weight: 600; color: var(--fg-3); }
+.bs-board.small .bl { font-size: 7.5px; }
+.bc { position: relative; display: block; width: 100%; height: 100%; padding: 0; border-radius: 22%; background: var(--sea); }
+.bs-board.small .bc { border-radius: 2px; }
+.bc.can { cursor: crosshair; }
+.bc.can:active { background: var(--acc-soft); }
+@media (hover: hover) and (pointer: fine) { .bc.can:hover { background: var(--acc-soft); box-shadow: inset 0 0 0 1.5px var(--acc); } }
+/* Корабль: палубы одного цвета, нос и корма скруглены */
+.bc.ship { border-radius: 3px; background: linear-gradient(180deg, rgba(255, 255, 255, .32), rgba(255, 255, 255, 0) 62%), var(--ship); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35); }
+.bc.ship.sh.s0 { border-top-left-radius: 46%; border-bottom-left-radius: 46%; }
+.bc.ship.sh.s1 { border-top-right-radius: 46%; border-bottom-right-radius: 46%; }
+.bc.ship.sv.s0 { border-top-left-radius: 46%; border-top-right-radius: 46%; }
+.bc.ship.sv.s1 { border-bottom-left-radius: 46%; border-bottom-right-radius: 46%; }
+.bc.ship.sunk { background: linear-gradient(180deg, rgba(255, 255, 255, .25), rgba(255, 255, 255, 0) 62%), var(--hitc); opacity: .82; }
+button.bc.ship { cursor: grab; }
+.bc.ship.sel { background: var(--acc-grad); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 0 0 2px var(--acc-soft), 0 6px 14px -6px var(--acc-glow); }
+/* Отметки: точка — мимо, крестик — попадание */
+.bc.miss::after, .bc.near::after { content: ""; position: absolute; left: 50%; top: 50%; width: 26%; height: 26%; margin: -13% 0 0 -13%; border-radius: 50%; background: var(--fg-2); }
+.bc.near::after { opacity: .4; }
+.bc.hit { background: rgba(255, 90, 100, .2); }
+.bc.hit::before, .bc.hit::after { content: ""; position: absolute; left: 20%; right: 20%; top: 50%; height: 2px; margin-top: -1px; border-radius: 2px; background: var(--hitc); transform: rotate(45deg); }
+.bc.hit::after { transform: rotate(-45deg); }
+.bs-board:not(.small) .bc.hit::before, .bs-board:not(.small) .bc.hit::after { height: 3px; margin-top: -1.5px; }
+.bc.ship.hit::before, .bc.ship.hit::after { background: #fff; }
+.bc.last { z-index: 1; box-shadow: 0 0 0 2px var(--acc); }
+.bc.boom { animation: bsBoom .45s var(--spring) both; }
+.bc.fade { animation: fade .5s ease both; }
+@keyframes bsBoom { 0% { transform: scale(1.5); opacity: .2; } }
+.bs .player.bs-opp { width: 100%; max-width: 360px; }
+
+/* Поля рядом — только на широком экране; планшет в портрете остаётся с телефонной раскладкой (поля друг под другом) */
+@media (min-width: 760px) and (min-aspect-ratio: 1/1) {
+  .bs { --cs: clamp(18px, min(calc((100vw - 420px) / 10), calc((var(--app-h) - 230px - var(--sat) - var(--sab)) / 10)), 42px); --cs2: calc(var(--cs) * .66); }
+  .bs-play { flex-direction: row; align-items: flex-start; justify-content: center; gap: 26px; }
+  .bs-side { flex-direction: column; align-items: center; gap: 6px; }
+  .bs-side .bs-cap { flex-direction: row; align-items: center; width: 100%; }
+  .bs-side .bs-fleet { flex: none; max-width: none; }
+  .bs-play.even .bs-board.small { --c: var(--cs); }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .bs { --cs: clamp(12px, calc((var(--app-h) - 196px - var(--sat) - var(--sab)) / 10), 32px); --cs2: calc(var(--cs) * .72); gap: 6px; padding-top: 0; padding-bottom: 0; }
+  .bs-board { padding-top: 3px; }
+  .bs .status-line { min-height: 30px; padding: 4px 12px; }
+  .bs-play { flex-direction: row; align-items: flex-start; justify-content: center; gap: 18px; }
+  .bs-side { flex-direction: column; gap: 6px; }
+  .bs-side .bs-cap { flex-direction: row; width: 100%; }
+}
+
+/* ---------- Как играть ---------- */
+.guide-sheet { max-width: 540px; height: min(720px, calc(var(--app-h) - 40px - var(--sat) - var(--kbh))); overflow: hidden; gap: 12px; }
+.guide-head { display: flex; flex-direction: column; min-width: 0; }
+.guide-head small { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--fg-3); }
+.guide-head h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guide-tabs { display: flex; gap: 8px; flex: none; margin: 0 -20px; padding: 4px 20px 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.guide-tabs::-webkit-scrollbar { display: none; }
+.guide-tabs .gchip { width: 40px; height: 40px; margin: 0; border-radius: 12px; opacity: .5; transform: scale(.88); transition: opacity .2s, transform .25s var(--spring), box-shadow .2s; }
+.guide-tabs .gchip svg.i { width: 21px; height: 21px; }
+.guide-tabs .gchip.on { opacity: 1; transform: none; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 0 0 2px var(--bg), 0 0 0 4px var(--tint); }
+.guide-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 16px; margin: 0 -20px; padding: 2px 20px 8px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; font-size: 15px; line-height: 1.5; -webkit-user-select: text; user-select: text; }
+.guide-meta { font-size: 13px; color: var(--fg-2); }
+.guide-goal { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: var(--r-md); background: var(--lite-bg); box-shadow: var(--lite-sh); }
+.guide-goal b { font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--acc); }
+.guide-part h3 { margin-bottom: 6px; font-size: 16px; font-weight: 700; }
+.guide-part ul, .guide-part ol { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 22px; color: var(--fg-2); }
+.guide-part li { padding-left: 2px; }
+.guide-part ul li::marker { color: var(--fg-3); }
+.guide-part ol li::marker { font-weight: 700; color: var(--acc); }
+.rules-link { align-self: center; }
+.pk-how { display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 14px 16px; }
+.pk-how ol { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 20px; font-size: 14px; color: var(--fg-2); }
+.pk-how ol li::marker { font-weight: 700; color: var(--acc); }
+.pk-how .btn { align-self: flex-start; margin-left: -8px; }
+
 /* ---------- Широкие экраны ---------- */
 @media (min-width: 700px) {
   :root { --w: clamp(64px, 8.6vw, 84px); }
@@ -997,6 +1135,7 @@ input:focus { border-color: var(--acc); box-shadow: var(--well-sh), 0 0 0 4px va
   .bar { margin-left: 6px; margin-right: 6px; }
   .chess-board { border-width: 4px; border-radius: 14px; }
 }
+@media (max-width: 359px) { #guideBtn { display: none; } }
 @media (max-width: 360px) {
   .hero { padding-top: 12px; }
   .hero h1 { font-size: 32px; }

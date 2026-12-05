@@ -5,12 +5,12 @@ let S = null; // состояние комнаты от сервера
 let code = (new URLSearchParams(location.search).get('room') || '').toUpperCase().slice(0, 8) || null;
 let lastGid = -1, mmSearching = false, leaving = false, lastSent = null, rememberedAt = 0;
 
-const GAME_ORDER = ['durak', 'chess', 'ttt', 'c4', 'memo', 'wd', 'rps', 'pk', 'pt'];
-const BOT_GAMES = ['durak', 'chess', 'ttt', 'c4', 'rps', 'memo', 'wd'];
+const GAME_ORDER = ['durak', 'chess', 'bs', 'ttt', 'c4', 'memo', 'wd', 'rps', 'pk', 'pt'];
+const BOT_GAMES = ['durak', 'chess', 'bs', 'ttt', 'c4', 'rps', 'memo', 'wd'];
 const MULTI_GAMES = ['durak', 'pk'];
-const RESIGNABLE = ['chess', 'durak', 'ttt', 'c4', 'rps', 'memo', 'wd'];
+const RESIGNABLE = ['chess', 'durak', 'bs', 'ttt', 'c4', 'rps', 'memo', 'wd'];
 // Цвета значков игр: одна светлота и насыщенность, белый знак читается на любом
-const GAME_TINT = { durak: '#ff6b85', chess: '#8b7bff', ttt: '#3ea6ff', c4: '#ffab2e', memo: '#ee6ad6', wd: '#1fc597', rps: '#5fc94a', pk: '#ff8a4c', pt: '#b07bff' };
+const GAME_TINT = { durak: '#ff6b85', chess: '#8b7bff', ttt: '#3ea6ff', c4: '#ffab2e', memo: '#ee6ad6', wd: '#1fc597', rps: '#5fc94a', bs: '#12b5cb', pk: '#ff8a4c', pt: '#b07bff' };
 
 // ---------- Реклама ----------
 // AdSense только на сайте: в приложении iOS он запрещён правилами Google (там нужен AdMob).
@@ -68,7 +68,7 @@ const freeSeat = () => !!(S && !S.isBot && !gameRunning() && S.peers.indexOf(fal
 function onSocketOpen(hasJoin) {
   if (hasJoin) return;
   if (code && !leaving) joinRoom();
-  else if (mmSearching) send({ t: 'mm_join', token: tok, name: myName() });
+  else if (mmSearching) send({ t: 'mm_join', token: tok, name: myName(), lang });
 }
 
 function onServerMessage(m) {
@@ -141,6 +141,7 @@ function myTurnIn(s) {
   if (!g || g.winner !== null || s.me < 0) return false;
   if (['chess', 'ttt', 'c4', 'memo'].indexOf(s.kind) >= 0) return g.turn === s.me;
   if (s.kind === 'durak') return s.me === g.def ? g.table.some(x => !x.d) && !g.taking : s.me === g.att && !g.table.length;
+  if (s.kind === 'bs') return g.phase === 'play' && g.turn === s.me;
   return false;
 }
 let overBuzzed = -1;
@@ -153,6 +154,7 @@ function feedback(prev, s) {
     overBuzzed = s.gid;
     const r = overResult(g);
     sfx.play(r.kind === 'win' ? 'win' : r.kind === 'lose' ? 'lose' : 'draw');
+    if (r.kind === 'win') confetti();
     haptic(r.kind === 'win' ? 'success' : r.kind === 'lose' ? 'warning' : 'light');
     return;
   }
@@ -160,10 +162,34 @@ function feedback(prev, s) {
     const n = x => x.table.length + x.table.filter(p => p.d).length;
     if (n(g) !== n(pg)) sfx.play('card');
   } else if (s.kind === 'memo' && g.opened.length !== pg.opened.length) sfx.play('card');
+  else if (s.kind === 'bs' && g.last && JSON.stringify(g.last) !== JSON.stringify(pg.last)) {
+    // Выстрел: всплеск, попадание или потопление; по своему кораблю — ещё и вибрация
+    sfx.play(g.last.res === 'miss' ? 'splash' : 'boom');
+    if (g.last.res !== 'miss' && g.last.by !== s.me && s.me >= 0) haptic(g.last.res === 'sunk' ? 'heavy' : 'medium');
+  }
   if (myTurnIn(s) && !myTurnIn(prev)) {
     if (['chess', 'ttt', 'c4'].indexOf(s.kind) >= 0) sfx.play('move');
+    if (s.kind === 'bs' && pg.phase === 'place') sfx.play('turn');
     haptic('light');
   }
+}
+
+// Конфетти при победе: цвета игр, только CSS-анимация, без библиотек
+function confetti() {
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = document.createElement('div');
+  box.className = 'confetti';
+  box.setAttribute('aria-hidden', 'true');
+  const colors = GAME_ORDER.map(k => GAME_TINT[k]);
+  let h = '';
+  for (let i = 0; i < 40; i++) {
+    const x = (Math.random() * 100).toFixed(1), delay = (Math.random() * 0.45).toFixed(2), dur = (1.7 + Math.random() * 1.3).toFixed(2);
+    const rot = ((Math.random() * 2 - 1) * 540) | 0, dx = (Math.random() * 24 - 12).toFixed(1), round = i % 3 === 0;
+    h += `<i style="left:${x}%;background:${colors[i % colors.length]};animation-delay:${delay}s;animation-duration:${dur}s;--rot:${rot}deg;--dx:${dx}vw${round ? ';border-radius:50%;height:8px' : ''}"></i>`;
+  }
+  box.innerHTML = h;
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 3600);
 }
 
 // ---------- Отрисовка ----------
@@ -199,6 +225,7 @@ function render() {
     lastGid = S.gid;
     chessSelected = null;
     pkTarget = null;
+    bsSel = null;
     cvClear();
   }
   cur = new Set();
@@ -229,6 +256,7 @@ function renderBar(active) {
   }
   if (S.specs && S.specs.length && !S.spec) sub += ` · ${S.specs.length}${' '}${tr('зр.', 'watching')}`;
   $('oppn').textContent = sub;
+  $('guideBtn').hidden = !S.kind;
   $('dot').className = 'dot ' + (on ? 'on' : 'off');
   const a = me >= 0 ? me : active[0], b = active.filter(i => i !== a)[0];
   const showScore = S.kind || S.score.some(x => x > 0);
@@ -260,8 +288,10 @@ function renderMenu(count) {
   const html = GAME_ORDER.map(k => {
     const gi = I18N[lang].games[k];
     const ok = !spec && (S.isBot ? BOT_GAMES.indexOf(k) >= 0 : count > 2 ? MULTI_GAMES.indexOf(k) >= 0 : true);
-    const tags = (!S.isBot && BOT_GAMES.indexOf(k) >= 0 ?`<i class="tag" title="${T('tagBot')}">${icon('cpu')}</i>` : '') +
-      (MULTI_GAMES.indexOf(k) >= 0 ? `<i class="tag">${T('tagMulti')}</i>` : '');
+    // Недоступная игра объясняет почему: только с друзьями (в игре с ботом) или только вдвоём (в комнате 3–4 игрока)
+    const tags = !ok && !spec ? `<i class="tag">${S.isBot ? T('tagFriends') : T('tagDuo')}</i>`
+      : (!S.isBot && BOT_GAMES.indexOf(k) >= 0 ? `<i class="tag" title="${T('tagBot')}">${icon('cpu')}</i>` : '') +
+        (MULTI_GAMES.indexOf(k) >= 0 ? `<i class="tag">${T('tagMulti')}</i>` : '');
     return `<button class="tile${ok ? '' : ' off'}" data-k="${k}" style="--tint:${GAME_TINT[k]}">
       <span class="tile-ico">${icon('g_' + k)}</span>
       <span class="tile-txt"><b>${esc(gi[0])}</b><small>${esc(gi[1])}</small></span>
@@ -297,7 +327,8 @@ function overResult(g) {
     memo: g.scores ? `${tr('Пары', 'Pairs')} ${g.scores[me]} : ${g.scores[1 - me]}` : '',
     rps: g.wins ? `${g.wins[me]} : ${g.wins[1 - me]}` : '',
     wd: g.setter === me ? (won ? tr(`${opp} не отгадал слово «${g.word}»`, `${opp} didn’t guess “${g.word}”`) : tr(`${opp} отгадал слово`, `${opp} guessed the word`)) : (won ? tr(`Слово «${g.word}» отгадано`, `You guessed “${g.word}”`) : tr(`Было слово «${g.word}»`, `The word was “${g.word}”`)),
-    pk: won ? tr('Вы угадали категорию', 'You guessed the category') : tr('Вашу категорию угадали', 'Your category was guessed')
+    pk: won ? tr('Вы угадали категорию', 'You guessed the category') : tr('Вашу категорию угадали', 'Your category was guessed'),
+    bs: won ? tr('Флот соперника потоплен', 'You sank the enemy fleet') : tr('Ваш флот потоплен', 'Your fleet was sunk')
   };
   return { title: won ? T('win') : T('lose'), sub: SUB[k] || '', kind: won ? 'win' : 'lose' };
 }
@@ -391,6 +422,7 @@ function openMore() {
       if (S.kind === 'chess' && (g.drawOffer === null || g.drawOffer === undefined)) items.push({ icon: 'half', label: T('offerDraw'), act: 'offerDraw' });
       items.push({ icon: 'flag', label: T('resign'), act: 'resign' });
     }
+    if (S.kind) items.push({ icon: 'help', label: T('howToPlay'), act: 'guide' });
     if (!S.spec && S.kind) items.push({ icon: 'grid', label: T('otherGame'), act: 'toMenu' });
     if (S.spec && freeSeat()) items.push({ icon: 'user', label: T('sit'), act: 'sit' });
     if (!S.isBot) items.push({ icon: 'share', label: T('invite'), act: 'share' });
@@ -420,6 +452,7 @@ const MORE = {
     send({ t: 'menu' });
   },
   sit: () => send({ t: 'sit' }),
+  guide: () => openGuide(S && S.kind),
   share: () => doShare(),
   settings: () => openSettings(),
   leave: () => leaveRoom()
@@ -441,8 +474,9 @@ function setPref(k, v) {
   savePrefs();
   if (k === 'theme') applyTheme();
   if (k === 'lang') {
-    lang = v;
+    lang = langFor(v);
     applyLanguage();
+    if (guideKind && !$('guideSheet').hidden) openGuide(guideKind);
     renderGamesList();
     setConn(isOpen() ? 'on' : 'off');
     updateResume();
@@ -525,6 +559,41 @@ async function onChessSquare(i) {
   }
 }
 
+// Морской бой, расстановка: выбрать корабль, повернуть его или передвинуть в клетку.
+// Сначала проверяем на месте, чтобы не ждать ответа сервера на заведомо неверный ход
+const bsMyShips = () => (S && S.g && S.g.boards && S.me >= 0 ? S.g.boards[S.me].ships : []);
+function bsTry(cands) {
+  const ships = bsMyShips();
+  const ok = cands.filter(c => bsFits(ships, c, bsSel))[0];
+  if (!ok) { haptic('warning'); sfx.play('error'); return toast(errText('Сюда корабль не встанет'), 'err'); }
+  haptic('light');
+  sfx.play('tap');
+  send({ t: 'bs_place', s: bsSel, r: ok.r, c: ok.c, v: ok.v });
+}
+function bsRotate() {
+  const s = bsMyShips().filter(x => x.k === bsSel)[0];
+  if (!s) return;
+  const v = !s.v, cands = [];
+  // Поворот вокруг носа; у края или рядом с другим кораблём пробуем сдвинуть вдоль новой оси
+  for (let d = 0; d < s.n; d++) cands.push(v ? { n: s.n, v, r: s.r - d, c: s.c } : { n: s.n, v, r: s.r, c: s.c - d });
+  bsTry(cands);
+}
+function onBsShip(k) {
+  if (bsSel === k) return bsRotate();
+  haptic('light');
+  bsSel = k;
+  render();
+}
+function onBsCell(i) {
+  if (bsSel === null) { haptic('warning'); return toast(tr('Сначала нажмите на корабль', 'Tap a ship first')); }
+  const s = bsMyShips().filter(x => x.k === bsSel)[0];
+  if (!s) return;
+  const r = (i / 10) | 0, c = i % 10, cands = [];
+  // Клетка становится носом корабля, а если он не влезает — корабль сдвигается так, чтобы её накрыть
+  for (let d = 0; d < s.n; d++) cands.push(s.v ? { n: s.n, v: true, r: r - d, c } : { n: s.n, v: false, r, c: c - d });
+  bsTry(cands);
+}
+
 async function doShare() {
   if (!S) return;
   haptic('light');
@@ -592,8 +661,11 @@ const UI = {
   moreClose: () => hideModal('moreSheet'),
   settings: openSettings,
   settingsClose: () => hideModal('settingsSheet'),
+  guide: () => openGuide(S && S.kind),
+  guideClose: closeGuide,
   resign,
   offerDraw,
+  bsRotate,
   psubmit: async () => {
     if (!(await ask(tr('Отправить рисунок? Изменить его будет нельзя.', 'Submit the drawing? You can’t change it later.'), { yes: tr('Отправить', 'Submit') }))) return;
     haptic('medium');
@@ -620,6 +692,7 @@ document.addEventListener('click', async e => {
   if (t.closest('#askSheet')) return;
   if (t.closest('#scrim')) {
     if (choose.close) return choose.close(null);
+    if (!$('guideSheet').hidden) return closeGuide();
     if (!$('moreSheet').hidden) return hideModal('moreSheet');
     if (!$('settingsSheet').hidden) return hideModal('settingsSheet');
     return;
@@ -632,11 +705,19 @@ document.addEventListener('click', async e => {
   const seg = t.closest('.seg[data-pref] button[data-v]');
   if (seg) { haptic('light'); return setPref(seg.parentNode.getAttribute('data-pref'), seg.getAttribute('data-v')); }
 
+  const gd = t.closest('[data-guide]');
+  if (gd) { haptic('light'); return openGuide(gd.getAttribute('data-guide')); }
+
   const pkBtn = t.closest('[data-pktarget]');
   if (pkBtn) { haptic('light'); pkTarget = +pkBtn.getAttribute('data-pktarget'); return render(); }
 
   const sq = t.closest('.sq[data-sq]');
   if (sq && S && S.kind === 'chess') return onChessSquare(+sq.getAttribute('data-sq'));
+
+  const bsShipEl = t.closest('[data-bss]');
+  if (bsShipEl && S && S.kind === 'bs') return onBsShip(+bsShipEl.getAttribute('data-bss'));
+  const bsCellEl = t.closest('[data-bsc]');
+  if (bsCellEl && S && S.kind === 'bs') return onBsCell(+bsCellEl.getAttribute('data-bsc'));
 
   const cardEl = t.closest('[data-card]');
   if (cardEl && S && S.kind === 'durak') {
@@ -674,6 +755,9 @@ document.addEventListener('click', async e => {
   send(o);
 });
 
+// «Авто»: язык браузера сменили, пока страница открыта
+window.addEventListener('languagechange', () => { if (prefs.lang === 'auto' && langFor('auto') !== lang) setPref('lang', 'auto'); });
+
 document.addEventListener('change', e => {
   const sw = e.target.closest && e.target.closest('input.switch[data-pref]');
   if (sw) setPref(sw.getAttribute('data-pref'), sw.checked);
@@ -697,6 +781,7 @@ $('guest').addEventListener('keydown', e => { if (isEnter(e)) $('guest').blur();
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     if (choose.close) return choose.close(null);
+    if (!$('guideSheet').hidden) return closeGuide();
     if (!$('moreSheet').hidden) return hideModal('moreSheet');
     if (!$('settingsSheet').hidden) return hideModal('settingsSheet');
     if (chatOpen) return setChat(false);
@@ -717,7 +802,7 @@ $('quickPlay').onclick = () => {
   haptic('medium');
   leaving = false;
   forgetRoom();
-  send({ t: 'mm_join', token: tok, name: myName() });
+  send({ t: 'mm_join', token: tok, name: myName(), lang });
 };
 $('cancelMm').onclick = () => {
   haptic('light');
@@ -755,11 +840,12 @@ $('copyCode').onclick = async () => { if (S && await copyText(S.code)) { haptic(
 $('startRoomBtn').onclick = () => { haptic('medium'); send({ t: 'open_menu' }); };
 $('leaveBtn').onclick = leaveRoom;
 
-// Список игр на главном экране: значок, название, пара слов об игре (только для чтения)
+// Список игр на главном экране: значок, название, пара слов об игре. Нажатие открывает правила
 function renderGamesList() {
   const about = T('gamesAbout');
-  $('glist').innerHTML = GAME_ORDER.map(k => `<li><span class="gchip" style="--tint:${GAME_TINT[k]}" aria-hidden="true">${icon('g_' + k)}</span>` +
-    `<span class="gtxt"><b>${esc(I18N[lang].games[k][0])}</b><small>${esc(about[k])}</small></span></li>`).join('');
+  $('chipStack').innerHTML = ['durak', 'chess', 'bs', 'c4', 'wd'].map(k => `<i class="gchip" style="--tint:${GAME_TINT[k]}">${icon('g_' + k)}</i>`).join('');
+  $('glist').innerHTML = GAME_ORDER.map(k => `<li><button class="grow-row" data-guide="${k}"><span class="gchip" style="--tint:${GAME_TINT[k]}" aria-hidden="true">${icon('g_' + k)}</span>` +
+    `<span class="gtxt"><b>${esc(I18N[lang].games[k][0])}</b><small>${esc(about[k])}</small></span>${icon('help', 'ghelp')}</button></li>`).join('');
 }
 
 // Жидкое стекло «загорается» там, где его коснулись: ставим координаты касания или курсора

@@ -1,0 +1,26 @@
+# systemd: автозапуск и перезапуск при падении (VPS без Docker).
+# sudo cp deploy/two-player-games.service /etc/systemd/system/
+# sudo systemctl daemon-reload && sudo systemctl enable --now two-player-games
+# Логи: journalctl -u two-player-games -f
+
+[Unit]
+Description=Two Player Games (Node.js)
+After=network.target
+
+[Service]
+Type=simple
+User=games
+WorkingDirectory=/opt/two-player-games
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=2
+# SIGTERM: сервер сохраняет комнаты в data/rooms.json и закрывает соединения (клиенты переподключатся)
+KillSignal=SIGTERM
+TimeoutStopSec=10
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOST=127.0.0.1
+# Environment=PUBLIC_URL=https://games.example.com
+
+[Install]
+WantedBy=multi-user.target

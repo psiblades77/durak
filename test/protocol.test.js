@@ -93,6 +93,23 @@ async function main() {
       const x = await get(f);
       check('http: отдаётся ' + f, x.status === 200 && x.body.length > 1000, x.status);
     }
+    // Версии ресурсов: в HTML ссылки с ?v=<хэш>, такие файлы кэшируются на год, без версии — перепроверяются
+    const html = (await get('/', { Host: 'games.example:8080', 'X-Forwarded-Proto': 'https' })).body.toString();
+    const m = /src="(js\/app\.js\?v=([0-9a-f]{10}))"/.exec(html);
+    check('http: у скриптов в HTML есть версия', !!m && /href="css\/app\.css\?v=[0-9a-f]{10}"/.test(html), html.slice(0, 200));
+    if (m) {
+      const vx = await get('/' + m[1]);
+      check('http: версия = хэш содержимого', require('crypto').createHash('sha1').update(vx.body).digest('hex').slice(0, 10) === m[2]);
+      check('http: файл с версией кэшируется надолго', /immutable/.test(vx.headers['cache-control']), vx.headers['cache-control']);
+    }
+    check('http: без версии — перепроверка', (await get('/js/app.js')).headers['cache-control'] === 'no-cache');
+    check('http: превью — абсолютный адрес картинки', html.includes('content="https://games.example:8080/icons/og-image.jpg"'));
+    const bad = (await get('/', { Host: 'evil"><script>' })).body.toString();
+    check('http: кривой Host не попадает в страницу', !bad.includes('evil') && bad.includes('content="/icons/og-image.jpg"'));
+    check('http: картинка превью на месте', (await get('/icons/og-image.jpg')).status === 200);
+    check('http: robots.txt', (await get('/robots.txt')).body.toString().includes('User-agent'));
+    check('http: HSTS только по https', !!(await get('/', { 'X-Forwarded-Proto': 'https' })).headers['strict-transport-security'] && !(await get('/')).headers['strict-transport-security']);
+    check('http: политика с версией скрипта языка', /src="js\/lang\.js\?v=/.test((await get('/privacy.html')).body.toString()));
   }
 
   // ---------- Вход посреди партии — зрителем ----------

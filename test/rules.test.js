@@ -282,12 +282,119 @@ for (const transfer of [false, true]) {
   check('wd/бот: фразы — догадки допустимой длины', bad === 0 && r.g.guesses.length > 0, bad);
 }
 
+// ---------- Морской бой ----------
+{
+  const bs = GAMES.bs, { fits, randomFleet, validFleet, cellsOf } = bs._;
+  let bad = 0;
+  for (let i = 0; i < 500; i++) if (!validFleet(randomFleet())) bad++;
+  check('bs: случайная расстановка всегда правильная', bad === 0, bad);
+  const touching = [{ n: 4, r: 0, c: 0, v: false }, { n: 1, r: 1, c: 4, v: false }];
+  check('bs: корабли, касающиеся углом, не проходят проверку', !fits([touching[0]], touching[1]));
+  check('bs: корабль за краем поля не встаёт', !fits([], { n: 4, r: 0, c: 7, v: false }) && !fits([], { n: 3, r: 8, c: 0, v: true }));
+  check('bs: через клетку от другого корабля — можно', fits([touching[0]], { n: 1, r: 0, c: 5, v: false }));
+
+  // Известная расстановка: все корабли в чётных строках, у каждого своя
+  const fleet = () => [
+    { n: 4, r: 0, c: 0, v: false }, { n: 3, r: 0, c: 5, v: false }, { n: 3, r: 2, c: 0, v: false }, { n: 2, r: 2, c: 4, v: false },
+    { n: 2, r: 2, c: 7, v: false }, { n: 2, r: 4, c: 0, v: false }, { n: 1, r: 4, c: 3, v: false }, { n: 1, r: 4, c: 5, v: false },
+    { n: 1, r: 4, c: 7, v: false }, { n: 1, r: 4, c: 9, v: false }
+  ];
+  check('bs: тестовая расстановка правильная', validFleet(fleet()));
+  const r = room(2, { kind: 'bs' });
+  r.g = bs.create(r);
+  const g = r.g;
+  g.fleets = [fleet(), fleet()];
+  check('bs: стрелять до расстановки нельзя', bs.move(r, 0, { t: 'bs_shot', i: 0 }) === undefined && g.shots[0].every(x => x === 0));
+  check('bs: передвинуть корабль впритык к другому нельзя', bs.move(r, 0, { t: 'bs_place', s: 9, r: 1, c: 0, v: false }) === 'Сюда корабль не встанет');
+  check('bs: передвинуть корабль в свободное место можно', bs.move(r, 0, { t: 'bs_place', s: 9, r: 9, c: 9, v: true }) === undefined && g.fleets[0][9].r === 9);
+  check('bs: повернуть четырёхпалубный у края нельзя', bs.move(r, 0, { t: 'bs_place', s: 0, r: 7, c: 0, v: true }) === 'Сюда корабль не встанет');
+  const before = JSON.stringify(g.fleets[1]);
+  bs.move(r, 1, { t: 'bs_shuffle' });
+  check('bs: «Случайно» даёт новую правильную расстановку', validFleet(g.fleets[1]) && JSON.stringify(g.fleets[1]) !== before);
+  g.fleets[1] = fleet();
+  bs.move(r, 0, { t: 'bs_ready' });
+  check('bs: после «В бой!» расстановку не поменять', g.ready[0] && bs.move(r, 0, { t: 'bs_shuffle' }) === undefined && g.fleets[0][9].r === 9);
+  const v1 = bs.view(r, 1);
+  check('bs: чужие корабли не видны', v1.boards[0].ships.length === 0 && v1.boards[1].ships.length === 10);
+  bs.move(r, 1, { t: 'bs_ready' });
+  check('bs: оба готовы — бой', g.phase === 'play');
+
+  g.turn = 0;
+  bs.move(r, 0, { t: 'bs_shot', i: 99 });
+  check('bs: промах передаёт ход', g.shots[0][99] === 1 && g.turn === 1 && g.last.res === 'miss');
+  check('bs: не в свой ход стрелять нельзя', bs.move(r, 0, { t: 'bs_shot', i: 0 }) === undefined && g.shots[0][0] === 0);
+  bs.move(r, 1, { t: 'bs_shot', i: 40 }); // двухпалубный в клетках (4,0)–(4,1)
+  check('bs: попадание оставляет ход', g.turn === 1 && g.last.res === 'hit' && g.shots[1][40] === 2);
+  bs.move(r, 1, { t: 'bs_shot', i: 41 });
+  check('bs: потопленный корабль обводится промахами', g.last.res === 'sunk' && g.shots[1][30] === 3 && g.shots[1][52] === 3 && g.shots[1][42] === 3);
+  check('bs: потопленный корабль виден сопернику', bs.view(r, 1).boards[0].ships.some(s => s.sunk && s.r === 4 && s.c === 0));
+  check('bs: по отмеченной клетке второй раз не выстрелить', bs.move(r, 1, { t: 'bs_shot', i: 42 }) === undefined && g.turn === 1 && g.shots[1][42] === 3);
+
+  // Добиваем весь флот игрока 0
+  for (const s of g.fleets[0]) for (const i of cellsOf(s)) { g.turn = 1; if (!g.shots[1][i]) bs.move(r, 1, { t: 'bs_shot', i }); }
+  check('bs: весь флот потоплен — победа', g.winner === 1 && g.phase === 'done');
+  check('bs: в конце видны все корабли', bs.view(r, 1).boards[0].ships.length === 10 && bs.view(r, 0).boards[1].ships.length === 10);
+
+  // Бот против бота: всегда доигрывает без отклонённых ходов
+  let rejected = 0, unfinished = 0, shots = 0;
+  for (let t = 0; t < 60; t++) {
+    const rr = room(2, { kind: 'bs', isBot: true });
+    rr.g = bs.create(rr);
+    for (let k = 0; k < 400 && rr.g.winner === null; k++) {
+      for (const p of [0, 1]) {
+        const m = bs.bot(rr, p);
+        if (m && bs.move(rr, p, m)) rejected++;
+      }
+    }
+    if (rr.g.winner === null) unfinished++;
+    else shots += rr.g.shots[rr.g.winner].filter(x => x === 1 || x === 2).length;
+  }
+  check('bs/бот: ходы всегда допустимы', rejected === 0, rejected);
+  check('bs/бот: партия всегда доигрывается', unfinished === 0, unfinished);
+  check('bs/бот: стреляет заметно лучше случайного', shots / 60 < 75, shots / 60);
+}
+
+// ---------- Язык: автоопределение (public/js/lang.js) ----------
+{
+  const vm = require('vm');
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../public/js/lang.js'), 'utf8');
+  const load = (langs, stored, zone) => {
+    const store = Object.assign({}, stored);
+    const html = { lang: '', className: '', setAttribute() {} };
+    const ctx = {
+      navigator: { languages: langs, language: langs[0] || '' },
+      localStorage: { getItem: k => (k in store ? store[k] : null) },
+      document: { documentElement: html },
+      Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: zone || 'UTC' }) }) },
+      setTimeout: () => 0
+    };
+    ctx.window = ctx;
+    vm.runInNewContext(src, ctx);
+    return { L: ctx.TwopLang, html };
+  };
+  check('lang: русский браузер → ru', load(['ru-RU', 'ru']).L.current() === 'ru');
+  check('lang: английский браузер → en', load(['en-US', 'en']).L.current() === 'en');
+  check('lang: немецкий браузер → en', load(['de-DE', 'de']).L.current() === 'en');
+  check('lang: немецкий, но с русским в списке → ru', load(['de-DE', 'ru']).L.current() === 'ru');
+  check('lang: казахский → ru', load(['kk-KZ']).L.current() === 'ru');
+  check('lang: украинский с английским в списке → en', load(['uk-UA', 'en']).L.current() === 'en');
+  check('lang: незнакомый язык, но пояс Москвы → ru', load(['fr-FR'], {}, 'Europe/Moscow').L.current() === 'ru');
+  check('lang: незнакомый язык и пояс Токио → en', load(['ja-JP'], {}, 'Asia/Tokyo').L.current() === 'en');
+  check('lang: ручной выбор сильнее браузера', load(['ru-RU'], { twop_prefs: JSON.stringify({ v: 2, lang: 'en' }) }).L.current() === 'en');
+  check('lang: «Авто» в настройках', load(['en-US'], { twop_prefs: JSON.stringify({ v: 2, lang: 'auto' }) }).L.pref() === 'auto');
+  // Старые настройки (до v2): язык, совпадающий с тогдашним значением по умолчанию, считается не выбранным
+  check('lang: старое сохранённое значение по умолчанию → авто', load(['de-DE'], { twop_prefs: JSON.stringify({ lang: 'ru' }) }).L.pref() === 'auto');
+  check('lang: старый явный выбор сохраняется', load(['ru-RU'], { twop_prefs: JSON.stringify({ lang: 'en' }) }).L.pref() === 'en');
+  check('lang: язык ставится на <html> до отрисовки', load(['en-GB']).html.lang === 'en');
+}
+
 // ---------- Комнаты: какие игры можно начать ----------
 {
   const startError = R._.startError;
   check('rooms: в комнате с ботом шахматы можно', startError({ ids: ['a', 'bot_ai', null, null], isBot: true }, 'chess') === null);
   check('rooms: в комнате с ботом Мемори и Wordies можно', startError({ ids: ['a', 'bot_ai', null, null], isBot: true }, 'memo') === null && startError({ ids: ['a', 'bot_ai', null, null], isBot: true }, 'wd') === null);
   check('rooms: в комнате с ботом «Поход» нельзя', !!startError({ ids: ['a', 'bot_ai', null, null], isBot: true }, 'pk'));
+  check('rooms: в комнате с ботом морской бой можно, вчетвером — нельзя', startError({ ids: ['a', 'bot_ai', null, null], isBot: true }, 'bs') === null && !!startError({ ids: ['a', 'b', 'c', 'd'] }, 'bs'));
   const r3 = { ids: ['a', 'b', 'c', null] };
   check('rooms: втроём Дурак можно, крестики-нолики нельзя', startError(r3, 'durak') === null && !!startError(r3, 'ttt'));
   check('rooms: неизвестная игра', !!startError(r3, 'poker'));
