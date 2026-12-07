@@ -2,7 +2,7 @@
 // Общая инфраструктура: хранилище, настройки, язык, тема, вибрация, звуки, диалоги, соединение.
 // Скрипты подключаются обычными <script defer>: объявления верхнего уровня общие для всех файлов.
 
-const APP_VERSION = '3.2';
+const APP_VERSION = '3.3';
 const $ = id => document.getElementById(id);
 const qsa = (sel, root) => Array.prototype.slice.call((root || document).querySelectorAll(sel));
 const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -89,7 +89,7 @@ const I18N = {
     replaced: 'Игра открыта в другой вкладке или на другом устройстве',
     offline: n => `${n}: нет связи, ждём переподключения`,
     abortConfirm: 'Прервать партию для всех игроков?', copyLink: 'Скопируйте ссылку и отправьте другу',
-    botName: 'Бот', spectator: 'Зритель', spectating: 'Вы смотрите партию', sit: 'Занять место',
+    botName: 'Бот', botPoke: 'Бот. Можно стукнуть', spectator: 'Зритель', spectating: 'Вы смотрите партию', sit: 'Занять место',
     specWaiting: 'Игроки выбирают игру', resign: 'Сдаться', resignConfirm: 'Сдаться? Победа достанется сопернику.',
     offerDraw: 'Предложить ничью', drawOffered: 'Вы предложили ничью', drawOfferFrom: n => `${n} предлагает ничью`,
     accept: 'Принять', decline: 'Отклонить', invite: 'Пригласить друга', room: 'Комната', players: n => `${n} ${n === 1 ? 'игрок' : n < 5 ? 'игрока' : 'игроков'}`,
@@ -145,7 +145,7 @@ const I18N = {
     replaced: 'The game was opened in another tab or device',
     offline: n => `${n}: connection lost, waiting…`,
     abortConfirm: 'Abort the game for everyone?', copyLink: 'Copy the link and send it to a friend',
-    botName: 'Bot', spectator: 'Spectator', spectating: 'You are watching', sit: 'Take a seat',
+    botName: 'Bot', botPoke: 'Bot. Tap to bonk', spectator: 'Spectator', spectating: 'You are watching', sit: 'Take a seat',
     specWaiting: 'Players are choosing a game', resign: 'Resign', resignConfirm: 'Resign? Your opponent wins.',
     offerDraw: 'Offer a draw', drawOffered: 'You offered a draw', drawOfferFrom: n => `${n} offers a draw`,
     accept: 'Accept', decline: 'Decline', invite: 'Invite a friend', room: 'Room', players: n => `${n} player${n === 1 ? '' : 's'}`,
@@ -291,7 +291,11 @@ const sfx = (() => {
     notify: (c, t) => { tone(c, 988, t, 0.08, 'sine', 0.04); tone(c, 1319, t + 0.07, 0.12, 'sine', 0.035); },
     error: (c, t) => tone(c, 196, t, 0.16, 'square', 0.025, 150),
     splash: (c, t) => { tone(c, 900, t, 0.16, 'sine', 0.03, 260); tone(c, 1500, t + 0.03, 0.08, 'triangle', 0.012, 600); },
-    boom: (c, t) => { tone(c, 150, t, 0.32, 'sine', 0.11, 45); tone(c, 420, t, 0.08, 'square', 0.02, 90); }
+    boom: (c, t) => { tone(c, 150, t, 0.32, 'sine', 0.11, 45); tone(c, 420, t, 0.08, 'square', 0.02, 90); },
+    // Бот-компаньон: писк при «печати» реплики, удар, рычание
+    blip: (c, t) => tone(c, 620 + Math.random() * 160, t, 0.035, 'square', 0.012),
+    bonk: (c, t) => { tone(c, 320, t, 0.12, 'square', 0.035, 90); tone(c, 1400, t, 0.03, 'square', 0.012, 700); },
+    grr: (c, t) => { tone(c, 110, t, 0.34, 'sawtooth', 0.03, 70); tone(c, 165, t + 0.05, 0.26, 'square', 0.012, 90); }
   };
   return {
     play(name) {

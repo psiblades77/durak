@@ -107,6 +107,7 @@ function onServerMessage(m) {
       rememberRoom();
       feedback(prev, m);
       render();
+      BotPal.update(prev, m);
       return;
     }
   }
@@ -676,6 +677,7 @@ async function leaveRoom() {
 
 function resetToLobby(silent) {
   S = null;
+  BotPal.update(null, null);
   code = null;
   lastGid = -1;
   setUrlRoom(null);

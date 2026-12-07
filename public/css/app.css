@@ -1739,3 +1739,159 @@ button.bc.ship { cursor: grab; }
 }
 button:focus { outline: none; }
 .btn:focus-visible, .icon-btn:focus-visible, .tile:focus-visible, .list-item:focus-visible, .seg button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+
+/* ==========================================================================
+   Бот-компаньон (js/bot.js): пиксельный робот справа под панелью в играх с ботом.
+   Анимация покадровая, как в 8-битных играх: steps(1) — без плавных переходов.
+   Цвета — переменные --bp-*, у каждой темы свои
+   ========================================================================== */
+.bp {
+  --bp-k: #1d2230; --bp-b: #25b4c4; --bp-bh: #74dde5; --bp-bd: #168796; --bp-s: #a9ede6; --bp-sd: #2896a5; --bp-sl: #dcfcf7;
+  --bp-g: #9aa3ad; --bp-gd: #646c77; --bp-y: #ffd23f; --bp-yd: #e0a400; --bp-r: #ff4f5a; --bp-w: #fff; --bp-t: #ff7fa3;
+  --bp-c: #5ec8ff; --bp-e: #ff7448; --bp-re: #c8102e; --bp-o: #ff8a1f; --bp-f: #ffe14d; --bp-m: #e9eef3; --bp-u: #c9f6ff;
+  --bp-pe: #ffb3cf; --bp-v: #f3eaff; --bp-paper: #fff; --bp-ink: #17181d;
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 14px;
+  width: 40px;
+  height: 58px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.bp[hidden] { display: none; }
+.bp > svg { display: block; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.bp:focus-visible { outline: 2px solid var(--acc); outline-offset: 6px; border-radius: 6px; }
+.bp .p-k { fill: var(--bp-k); } .bp .p-b { fill: var(--bp-b); } .bp .p-bh { fill: var(--bp-bh); } .bp .p-bd { fill: var(--bp-bd); }
+.bp .p-s { fill: var(--bp-s); } .bp .p-sd { fill: var(--bp-sd); } .bp .p-sl { fill: var(--bp-sl); } .bp .p-g { fill: var(--bp-g); }
+.bp .p-gd { fill: var(--bp-gd); } .bp .p-y { fill: var(--bp-y); } .bp .p-yd { fill: var(--bp-yd); } .bp .p-r { fill: var(--bp-r); }
+.bp .p-w { fill: var(--bp-w); } .bp .p-t { fill: var(--bp-t); } .bp .p-c { fill: var(--bp-c); } .bp .p-e { fill: var(--bp-e); }
+.bp .p-re { fill: var(--bp-re); } .bp .p-o { fill: var(--bp-o); } .bp .p-f { fill: var(--bp-f); } .bp .p-m { fill: var(--bp-m); }
+.bp .p-u { fill: var(--bp-u); } .bp .p-pe { fill: var(--bp-pe); } .bp .p-v { fill: var(--bp-v); }
+/* Слои темы: показывается только свой */
+.bp .th > g { display: none; }
+[data-theme="aqua"] .bp .th-aqua, [data-theme="sakura"] .bp .th-sakura,
+[data-theme="lavender"] .bp .th-lav-a, [data-theme="lavender"] .bp .th-lav-b { display: inline; }
+/* Второй кадр пары скрыт, пока его не включит анимация (и остаётся скрытым при «Уменьшить движение») */
+.bp .f-blink, .bp .f-think-r, .bp .anger-b, .bp .flame-b, .bp .steam-b, .bp .spark-b, .bp .th-lav-b,
+.bp[data-mood="greet"] .arm-dr { opacity: 0; }
+
+/* Реплика: пиксельная рамка «лесенкой», текст печатается по букве (невидимый хвост держит размер) */
+.bp-say {
+  position: absolute;
+  right: calc(100% + 12px);
+  top: 2px;
+  width: max-content;
+  max-width: min(220px, calc(100vw - 110px));
+  padding: 6px 9px;
+  font: 700 12.5px/1.3 ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace;
+  letter-spacing: -.01em;
+  text-align: left;
+  color: var(--bp-ink);
+  background: var(--bp-paper);
+  box-shadow: 0 -2px 0 var(--bp-k), 0 2px 0 var(--bp-k), -2px 0 0 var(--bp-k), 2px 0 0 var(--bp-k), 4px 4px 0 rgba(0, 0, 0, .22);
+  pointer-events: none;
+  -webkit-transform-origin: 100% 0;
+  transform-origin: 100% 0;
+  z-index: 2;
+}
+.bp-say[hidden] { display: none; }
+.bp-say::after { content: ""; position: absolute; top: 9px; right: -6px; width: 4px; height: 4px; background: var(--bp-k); box-shadow: 2px 2px 0 var(--bp-k); }
+.bp-rest { visibility: hidden; }
+.bp-pow { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; pointer-events: none; z-index: 1; }
+.bp-pow[hidden] { display: none; }
+.bp-pow svg { display: block; width: 100%; height: 100%; }
+
+/* Размеры: на горизонтальном телефоне меньше, на большом экране крупнее */
+@media (max-height: 700px) and (orientation: portrait) { .bp { width: 32px; height: 46px; top: calc(100% + 7px); } }
+@media (max-height: 500px) and (orientation: landscape) { .bp { width: 30px; height: 43px; top: calc(100% + 8px); } }
+@media (min-width: 900px) and (min-height: 600px) { .bp { width: 46px; height: 66px; top: calc(100% + 12px); } .bp-say { font-size: 13.5px; } }
+/* Широкий экран: справа от панели пусто — бот стоит там, реплика появляется под ним */
+@media (min-width: 1200px) and (min-height: 600px) {
+  .bp { width: 52px; height: 75px; top: 2px; right: -70px; }
+  .bp-say { right: -6px; top: calc(100% + 14px); -webkit-transform-origin: 100% 0; transform-origin: 100% 0; }
+  .bp-say::after { top: -6px; right: 22px; box-shadow: -2px -2px 0 var(--bp-k); }
+}
+
+/* На узком экране верхняя строка статуса морского боя не уходит под бота: сужается и переносится */
+@media (max-width: 480px) { .has-bot .bs > .status-line { max-width: calc(100% - 124px); } }
+
+/* Темы */
+[data-theme="dark"] .bp { --bp-k: #0b0d14; --bp-paper: #f4f5fa; }
+[data-theme="dark"] .bp .tip { -webkit-filter: drop-shadow(0 0 1px #ffd23f); filter: drop-shadow(0 0 1px #ffd23f); }
+[data-theme="sakura"] .bp {
+  --bp-k: #4a1d33; --bp-b: #ff8db5; --bp-bh: #ffc6db; --bp-bd: #e0638f; --bp-s: #ffe6f0; --bp-sd: #ef77a1; --bp-sl: #fff7fa;
+  --bp-g: #c9a3b4; --bp-gd: #94687c; --bp-y: #fff; --bp-yd: #ffb3cf; --bp-r: #ff4d7d; --bp-paper: #fff7fa; --bp-ink: #3a1728;
+}
+[data-theme="lavender"] .bp {
+  --bp-k: #1f1830; --bp-b: #9c85d8; --bp-bh: #cbbcf2; --bp-bd: #725ab6; --bp-s: #ece4ff; --bp-sd: #8a73ca; --bp-sl: #fbf8ff;
+  --bp-g: #b3a8c9; --bp-gd: #7a6f92; --bp-y: #ffd6f5; --bp-yd: #e6a5d8; --bp-r: #ff6fa8; --bp-c: #a9d8ff; --bp-paper: #f6f1ff; --bp-ink: #251c3a;
+}
+[data-theme="sketch"] .bp {
+  --bp-k: #17171b; --bp-b: #fbfbf8; --bp-bh: #fff; --bp-bd: #d6d6cf; --bp-s: #fbfbf8; --bp-sd: #17171b; --bp-sl: #fff;
+  --bp-g: #e1e1da; --bp-gd: #9b9b94; --bp-y: #b5b5ad; --bp-yd: #8a8a83; --bp-r: #17171b; --bp-t: #c9c9c2; --bp-c: #8fb4cf;
+  --bp-e: #f6d7cc; --bp-re: #17171b; --bp-o: #6b6b66; --bp-f: #b5b5ad; --bp-m: #e1e1da; --bp-paper: #fffffb; --bp-ink: #17171b;
+}
+[data-theme="aqua"] .bp {
+  --bp-k: #06263a; --bp-b: #2c9fd6; --bp-bh: #82d5f5; --bp-bd: #1a72a6; --bp-s: #bdf2ff; --bp-sd: #1f84bb; --bp-sl: #e8fcff;
+  --bp-y: #9bffe9; --bp-yd: #3fd9c0; --bp-r: #ff6b6b; --bp-c: #8fe3ff; --bp-paper: #e9fbff; --bp-ink: #052a3f;
+}
+[data-theme="aqua"] .bp .tip { -webkit-filter: drop-shadow(0 0 1px #9bffe9); filter: drop-shadow(0 0 1px #9bffe9); }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Корпус: покачивается, думает, прыгает, всхлипывает, трясётся */
+  .bp[data-mood="idle"] .spr, .bp[data-mood="meh"] .spr { animation: bpBob 1.2s steps(1) infinite; }
+  .bp[data-mood="think"] .spr { animation: bpBob .6s steps(1) infinite; }
+  .bp[data-mood="greet"] .spr, .bp[data-mood="happy"] .spr { animation: bpHop .5s steps(1) infinite; }
+  .bp[data-mood="sad"] .spr { animation: bpSob 1.6s steps(1) infinite; }
+  .bp[data-mood="angry"] .spr { animation: bpShake .36s steps(1) infinite; }
+  .bp[data-mood="rage"] .spr { animation: bpRage .2s steps(1) infinite; }
+  .bp[data-hit] .spr { animation: none; transform: translate(1px, 1px); }
+  /* Глаза моргают, при раздумье бегают; антенна мигает — тем чаще, чем сильнее эмоция */
+  .bp .f-eyes { animation: bpEyeA 4s steps(1) infinite; }
+  .bp .f-blink { animation: bpEyeB 4s steps(1) infinite; }
+  .bp .f-think-l { animation: bpAltA 1.2s steps(1) infinite; }
+  .bp .f-think-r { animation: bpAltB 1.2s steps(1) infinite; }
+  .bp .tip { animation: bpTip 1.6s steps(1) infinite; }
+  .bp[data-mood="think"] .tip { animation-duration: .5s; }
+  .bp[data-mood="rage"] .tip, .bp[data-mood="angry"] .tip { animation-duration: .24s; }
+  /* Машет рукой при приветствии, трясёт кулаками в ярости */
+  .bp[data-mood="greet"] .arm-ur { animation: bpAltA .5s steps(1) infinite; }
+  .bp[data-mood="greet"] .arm-dr { animation: bpAltB .5s steps(1) infinite; }
+  .bp[data-mood="rage"] .arm-ul { animation: bpFist .2s steps(1) infinite; }
+  .bp[data-mood="rage"] .arm-ur { animation: bpFist .2s steps(1) .1s infinite; }
+  /* Эффекты: слёзы капают, жилка пульсирует, пламя пляшет, пар валит, искры мерцают */
+  .bp .tear-a { animation: bpTear 1.1s steps(1) infinite; }
+  .bp .tear-b { animation: bpTear 1.1s steps(1) .55s infinite; }
+  .bp .anger-a, .bp .flame-a, .bp .steam-a, .bp .spark-a, .bp .th-lav-a { animation: bpAltA .5s steps(1) infinite; }
+  .bp .anger-b, .bp .flame-b, .bp .steam-b, .bp .spark-b, .bp .th-lav-b { animation: bpAltB .5s steps(1) infinite; }
+  .bp .flame-a, .bp .flame-b { animation-duration: .24s; }
+  .bp .th-lav-a, .bp .th-lav-b { animation-duration: 1.4s; }
+  .bp .th-aqua { animation: bpRise 2.4s steps(1) infinite; }
+  .bp .th-sakura { animation: bpPetal 3.6s steps(1) infinite; }
+  .bp-say.pop { animation: bpPop .18s steps(1); }
+  .bp-pow:not([hidden]) { animation: bpPow .26s steps(1) forwards; }
+}
+@keyframes bpBob { 0% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
+@keyframes bpHop { 0% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+@keyframes bpSob { 0% { transform: translateY(0); } 50% { transform: translateY(1px); } }
+@keyframes bpShake { 0% { transform: translateX(0); } 25% { transform: translateX(1px); } 50% { transform: translateX(0); } 75% { transform: translateX(-1px); } }
+@keyframes bpRage { 0% { transform: translate(1px, 0); } 50% { transform: translate(-1px, 1px); } }
+@keyframes bpFist { 0% { transform: translateY(0); } 50% { transform: translateY(1px); } }
+@keyframes bpEyeA { 0% { opacity: 1; } 93% { opacity: 0; } }
+@keyframes bpEyeB { 0% { opacity: 0; } 93% { opacity: 1; } }
+@keyframes bpAltA { 0% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes bpAltB { 0% { opacity: 0; } 50% { opacity: 1; } }
+@keyframes bpTip { 0% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes bpTear { 0% { transform: translateY(0); opacity: 1; } 30% { transform: translateY(1px); } 60% { transform: translateY(2px); } 85% { transform: translateY(3px); opacity: 0; } }
+@keyframes bpRise { 0% { transform: translateY(2px); opacity: 0; } 15% { transform: translateY(0); opacity: 1; } 30% { transform: translateY(-1px); } 45% { transform: translateY(-2px); } 60% { transform: translateY(-3px); } 75% { transform: translateY(-4px); opacity: 1; } 90% { opacity: 0; } }
+@keyframes bpPetal { 0% { transform: translate(0, 0); opacity: 1; } 15% { transform: translate(-1px, 2px); } 30% { transform: translate(-2px, 4px); } 45% { transform: translate(-1px, 6px); } 60% { transform: translate(-3px, 8px); } 75% { transform: translate(-4px, 10px); opacity: 1; } 90% { opacity: 0; } }
+@keyframes bpPop { 0% { transform: scale(.6); } 33% { transform: scale(1.08); } 66% { transform: scale(1); } }
+@keyframes bpPow { 0% { transform: scale(.6); } 33% { transform: scale(1.3); } 66% { transform: scale(1); opacity: 1; } 100% { transform: scale(1); opacity: 0; } }

@@ -126,6 +126,22 @@ async function layoutChecks(page, tag, w, h) {
   check(`${tag}: ничего не вылезает за край`, !ov.length, ov);
   const bar = await H.rect(page, '#bar').catch(() => null);
   if (bar) check(`${tag}: панель в экране`, bar.top >= 0 && bar.right <= w + 1, bar);
+  // Бот-компаньон не закрывает ни кнопок, ни клеток, ни строки статуса
+  const covered = await page.evaluate(() => {
+    const bp = document.querySelector('.bp');
+    if (!bp || bp.hidden || document.getElementById('room').hidden) return [];
+    const r = bp.getBoundingClientRect();
+    bp.style.visibility = 'hidden';
+    const hits = new Set();
+    for (let x = r.left + 2; x < r.right - 1; x += 4) for (let y = r.top + 2; y < r.bottom - 1; y += 4) {
+      const el = document.elementFromPoint(x, y);
+      const b = el && el.closest('button, [data-m], [data-sq], .cell, .card, input, a, .status-line, .plate, .opp');
+      if (b && !b.closest('#bar')) hits.add(b.tagName.toLowerCase() + '.' + String(b.className).split(' ')[0]);
+    }
+    bp.style.visibility = '';
+    return [...hits];
+  });
+  check(`${tag}: бот ничего не закрывает`, !covered.length, covered);
 }
 
 async function fullScenario(browser, theme, errors) {
@@ -139,6 +155,7 @@ async function fullScenario(browser, theme, errors) {
   check(`${T}: подключено`, (await page.$eval('#connDot', el => el.className)).includes('on'));
   check(`${T}: иконки отрисованы`, (await page.$$eval('[data-icon]', els => els.filter(e => !e.querySelector('svg')).length)) === 0);
   check(`${T}: пустой рекламный блок скрыт`, !(await H.visible(page, '#adLobby')));
+  check(`${T}: бота в лобби нет`, await page.$eval('.bp', el => el.hidden));
   await page.type('#guest', 'Аня');
   check(`${T}: аватар по имени`, (await page.$eval('#avatar', el => el.textContent)) === 'А');
   await layoutChecks(page, T + ' лобби', w, h);
@@ -214,6 +231,21 @@ async function fullScenario(browser, theme, errors) {
   await layoutChecks(page, T + ' меню', w, h);
   check(`${T}: в комнате фон неподвижен`, await page.$eval('.fx', el => getComputedStyle(el).display === 'none'));
   await shot(page, `${theme}-${w}-04-menu`);
+
+  // Бот-компаньон: виден в комнате с ботом, здоровается по-русски, от ударов злится до ярости
+  const bpr = await H.rect(page, '.bp');
+  check(`${T}: бот виден`, !(await page.$eval('.bp', el => el.hidden)) && bpr.w > 20 && bpr.top > 0 && bpr.right <= w, bpr);
+  const hello = await page.$eval('.bp-say', el => el.hidden ? '' : el.textContent);
+  check(`${T}: бот здоровается на языке интерфейса`, /[а-яё]/i.test(hello), hello);
+  check(`${T}: бот нарисован`, (await page.$$eval('.bp rect', els => els.length)) > 100);
+  const moods = await page.evaluate(() => ['idle', 'think', 'greet', 'happy', 'meh', 'sad', 'angry', 'rage'].filter(m => BotPal.mood(m) && document.querySelector('.bp').getAttribute('data-mood') === m).length);
+  check(`${T}: все настроения бота`, moods === 8, moods);
+  await page.evaluate(() => BotPal.mood('idle'));
+  for (let i = 0; i < 6; i++) { await page.click('.bp'); await sleep(60); }
+  check(`${T}: от шести ударов бот в ярости`, (await page.$eval('.bp', el => el.getAttribute('data-mood'))) === 'rage');
+  check(`${T}: бот отвечает на удар`, (await page.$eval('.bp-say', el => el.hidden ? '' : el.textContent)).length > 0);
+  check(`${T}: удар виден`, await page.$eval('.bp-pow', el => !el.hidden));
+  await shot(page, `${theme}-${w}-04b-bot-rage`);
 
   // Крестики-нолики до конца
   await page.click('.tile[data-k="ttt"]');
@@ -330,6 +362,7 @@ async function fullScenario(browser, theme, errors) {
   await H.waitState(page, () => S.g.winner === 1);
   await sleep(400);
   check(`${T}: сдача — поражение`, (await page.$eval('#res', el => el.textContent)).length > 0 && (await page.$eval('#resIcon', el => el.className)).includes('lose'));
+  check(`${T}: бот злорадствует после сдачи`, (await page.$eval('.bp', el => el.getAttribute('data-mood'))) === 'happy' && (await page.$eval('.bp-say', el => el.hidden ? '' : el.textContent)).length > 0);
   await shot(page, `${theme}-${w}-14-resign`);
 
   // Остальные игры — вёрстка
@@ -509,6 +542,15 @@ async function langScenario(browser, errors) {
   await en.click('[data-ui="settings"]');
   await sleep(300);
   check(`${T}: в настройках выбрано «Auto»`, (await en.$eval('.seg[data-pref="lang"] button.on', el => el.textContent)) === 'Auto');
+  await en.keyboard.press('Escape');
+  await sleep(300);
+  // Бот говорит на языке интерфейса
+  await en.click('#soloPlay');
+  await H.waitState(en, () => S && S.isBot);
+  await sleep(400);
+  const said = await en.$eval('.bp-say', el => el.hidden ? '' : el.textContent);
+  check(`${T}: бот говорит по-английски`, /[a-z]/i.test(said) && !/[а-яё]/i.test(said), said);
+  check(`${T}: подпись бота по-английски`, (await en.$eval('.bp', el => el.getAttribute('aria-label'))) === 'Bot. Tap to bonk');
   await en.ctx.close();
   const tz = await openPage(browser, 390, 844, 'dark', errors, T + ' tz', ['fr-FR', 'fr'], 'Asia/Almaty');
   check(`${T}: французский браузер в Алматы → русский`, (await tz.$eval('#quickPlay b', el => el.textContent)) === 'Быстрая игра');
